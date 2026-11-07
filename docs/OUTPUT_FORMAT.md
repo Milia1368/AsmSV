@@ -163,7 +163,7 @@ Default `--genotyping assembly` retains dosage estimates with evidence filters. 
 
 PASS concerns the variant record; FORMAT/FT concerns genotype evidence. They can differ. PARTIAL denotes an incompletely resolved structure or adjacency. OVERSIZE marks duplication gains meeting --max-sv, or INS/DEL records exceeding the optional inclusive --max-indel-size limit. The latter defaults to -1 (disabled), preserves the original type and complete known INS ALT, and does not classify a translocation. --min-inv controls standalone INV independently of the INS/DEL minimum.
 
-Unresolved contexts can contain reliable individual calls. Their diagnostic records should not be treated as additional independent CPX events. CRR is a region annotation, not a variant type. CPX_INTERVALS and BND records alone are not a complete reconstructed allele sequence.
+Unresolved contexts can contain reliable individual calls. Their diagnostic records should not be treated as additional independent CPX events. CPX_INTERVALS and BND records alone are not a complete reconstructed allele sequence.
 
 ## Unresolved-region annotations
 
@@ -178,9 +178,9 @@ The standalone JSONL starts with `record_kind=REGION_METADATA`, `schema=asmsv-re
 | region_id, context_id | Stable annotation ID and original detector context ID |
 | haplotype, query_name | Physical supporting assembly contig; input haplotype is not parental origin |
 | resolution, reasons | PARTIAL/UNRESOLVED and specific original failure reasons |
-| labels | Always UNRESOLVED_REGION; optional observational CRR flag |
+| labels | Always UNRESOLVED_REGION |
 | reason_categories | ASSEMBLY_GAP, REFERENCE_GAP, COMPUTE_LIMIT, OPEN_BOUNDARY, ALIGNMENT_AMBIGUITY, SEQUENCE_AMBIGUITY, SOURCE_UNCERTAINTY or STRUCTURE_UNRESOLVED |
-| query_span | Extent on the forward assembly query; includes an existing framework span when relevant |
+| query_span | Extent in the input contig sequence orientation; includes an existing framework span when relevant |
 | boundaries.left/right | Backbone block, query cut, reference port, exact-anchor support and MAPPED/UNMAPPED/OPEN state |
 | boundary_order | FORWARD or OVERLAP for the outer query cuts; an overlap is not silently normalized into a closed interval |
 | reference_intervals | Separate TARGET, BOUNDARY_PORT, MEMBER and SOURCE intervals; spans describe evidence, not a claim that every base is altered |
@@ -201,8 +201,6 @@ The BED file is BED6 plus `interval_role,haplotype,query_name,resolution,labels,
 New selected-path connections require mapped ports and an exact terminal anchor of the existing `min_anchor` length on both sides. Conflicting query overlap is rejected; exact shared-query overlap can be normalized. Junction sequence must be ACGT and within the existing seed-length budget. A same-axis transition with SV-sized residuals on both query and reference is left unresolved. Normal collinear steps do not become BNDs. Each rejected transition remains visible with its reason. Repeated visits to the same reference ports retain separate physical occurrences in JSON.
 
 Connections with `evidence=SELECTED_PATH_EXACT_PORTS,adjacency_status=OBSERVED` passed these local checks. Existing template connections without that additional certificate are labeled `TEMPLATE_RECORDED`. Neither label evaluates alternative mappings or assembly correctness. Known connecting sequence is preserved in query order in JSON; the optional BND view includes certified connecting sequence in ALT. BNDs from incomplete contexts retain FILTER=PARTIAL, separately from whether an individual connection was observed. Shared port geometry with different known junction sequences is not collapsed.
-
-CRR is optional: an incomplete context must contain at least two locally certified noncollinear connections and consecutive member occurrences with incompatible chromosome, orientation or wholly reversed reference order. Fragmentation of a single monotone inversion source, an open boundary, an assembly/reference gap, budget exhaustion or seed ambiguity alone is insufficient. This is a conservative observation flag, not a CSV definition, confidence score, event type or complete rearrangement classification. Regions without CRR are still exported.
 
 Region diagnostics are retained when `--mask` removes variant candidates; metadata declares `region_mask_policy=RETAIN_ALL_DIAGNOSTICS`. `vcf_records` lists only surviving records. The run manifest records region counts, reasons, filenames and hashes. Region localization, connection recovery and complete-event resolution must be evaluated separately. All annotations have SELECTED_PATH scope: rejected or DP-discarded alignments are not recovered by this layer.
 

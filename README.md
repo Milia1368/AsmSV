@@ -121,7 +121,7 @@ See the [user guide](docs/USAGE.md) for parameters, input checks, examples and t
 
 Use `.indels.vcf` when comparing with an INS/DEL truth set. These files provide different views of the same calls; do not concatenate them and count every record independently. Field definitions and coordinate conventions are in the [output specification](docs/OUTPUT_FORMAT.md).
 
-Incomplete structures are retained as region annotations even when no complete event can be called. `REGION_ID` links existing VCF records to these annotations. Region membership and the optional CRR observation label do not add variants or establish one shared mutation. See [unresolved regions](docs/OUTPUT_FORMAT.md#unresolved-region-annotations).
+Incomplete structures are retained as region annotations even when no complete event can be called. `REGION_ID` links existing VCF records to these annotations. Region membership does not add variants or establish one shared mutation. See [unresolved regions](docs/OUTPUT_FORMAT.md#unresolved-region-annotations).
 
 To browse composite SVs and export a VERIX breakpoint view after calling:
 

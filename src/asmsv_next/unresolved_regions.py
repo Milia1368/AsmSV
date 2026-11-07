@@ -211,18 +211,7 @@ def annotate_regions(detector, calls):
         for atom_id in atom_ids:
             event_ids.update(events_by_atom[atom_id])
         event_ids = sorted(event_ids)
-        # CRR is an optional observational flag: at least two certified
-        # noncollinear joins AND at least two incompatible member source runs.
-        # Fragmentation of one monotone inversion source is not sufficient.
-        members = [o for o in occurrences if o['role'] == 'MEMBER']
-        incompatible = False
-        for a, b in zip(members, members[1:]):
-            ac, ar0, ar1, astrand = a['reference']
-            bc, br0, br1, bstrand = b['reference']
-            if ac != bc or astrand != bstrand or (br1 <= ar0 if astrand == '+' else br0 >= ar1):
-                incompatible = True
-        crr = incompatible and sum(edge.get('noncollinear', False) for edge in edges) >= 2
-        labels = ['UNRESOLVED_REGION'] + (['CRR'] if crr else [])
+        labels = ['UNRESOLVED_REGION']
         context['region_annotations'] = labels
         region = dict(record_kind='UNRESOLVED_REGION', schema=SCHEMA, policy=POLICY,
             region_id=region_id, context_id=context['context_id'], query_name=detector.name,

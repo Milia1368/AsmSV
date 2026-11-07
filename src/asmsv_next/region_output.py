@@ -38,7 +38,7 @@ def write_regions(structure_dir, record_maps, output, aliases, contig_lengths, m
     bed = Path(str(output)+'.regions.bed')
     token = uuid.uuid4().hex
     temporary = [p.with_name(p.name+'.'+token+'.tmp') for p in (target, bed)]
-    summary = Counter(regions=0, PARTIAL=0, UNRESOLVED=0, CRR=0, junctions=0)
+    summary = Counter(regions=0, PARTIAL=0, UNRESOLVED=0, junctions=0)
     reasons = Counter()
     bed_rows = []
     metadata = dict(record_kind='REGION_METADATA', schema=SCHEMA, policy=POLICY,
@@ -58,7 +58,6 @@ def write_regions(structure_dir, record_maps, output, aliases, contig_lengths, m
                 region['canonical_event_ids'] = sorted({aliases[key] for key in region['members']['event_ids'] if key in aliases})
                 summary['regions'] += 1
                 summary[region['resolution']] += 1
-                summary['CRR'] += int('CRR' in region['labels'])
                 summary['junctions'] += len(region['junctions'])
                 reasons.update(region['reasons'])
                 for interval in region['reference_intervals']:

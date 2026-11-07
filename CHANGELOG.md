@@ -1,5 +1,10 @@
 # Release changes
 
+## 1.4.0.dev0 — terminology and region-label follow-up, 2026-11-07
+
+- Remove the optional CRR region label and its summary counter. Retain unresolved-region boundaries, selected-path segments, junctions, reasons and REGION_ID links. Do not relabel unresolved regions as CPX.
+- Clarify the bilingual methods and algorithm descriptions, including retained-source coverage, tandem duplication, local sequence comparison and unresolved-region reporting. State which terms and thresholds are caller-specific.
+
 ## 1.4.0.dev0 — local follow-up after e19c155, 2026-11-07
 
 - Stop reading/storing native AS and remove normalized AQ density, unused block density and the dedicated denominator prefix column.
