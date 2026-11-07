@@ -21,7 +21,7 @@ asmSV --aligner minimap2 \
 
 The source mode is inferred from consistent BAM program headers. Use `--aligner-preset` when an explicit declaration is needed. Conflicting source declarations are reported. Source modes describe the BAM's origin; they do not select numerical caller parameters.
 
-All supported sources use the fixed `common-assembly-hq-v5` template: AQ mismatch 19, gap open (39,81), gap extend (3,1), structural threshold/scale 50/10; DP query gap 0.25, excess overlap 0.5, chromosome change 500 and inversion 200. AQ still scores each alignment's actual differences and applies MAPQ policy. Native AS and upstream `-A/-B/-O/-E` flags do not supply caller coefficients. Different scoring flags between the two BAMs are allowed and recorded.
+All supported sources use the fixed `common-assembly-hq-v5` sequence/DP template: match reward 1, mismatch cost 19, gap open (39,81), gap extend (3,1), structural threshold/scale 50/10; DP query gap 0.25, excess overlap 0.5, chromosome change 500 and inversion 200. Scores are reconstructed from CIGAR/difference evidence and weighted by MAPQ. Native AS is not read or stored; upstream `-A/-B/-O/-E` flags do not supply caller coefficients. Different scoring flags between the two BAMs are allowed and recorded.
 
 For an explicit experiment, pass `--preset-file presets/common-assembly-hq-v5.json` or a custom schema-5 JSON. Partial JSON overrides inherit the fixed common template. Source-specific defaults from earlier builds must be supplied explicitly to reproduce their numerical scoring; selecting `--aligner-preset asm20` alone now only declares provenance. The supplied example is the same template used without a preset file. High-divergence or error-rich assemblies require separate calibration; the HG002 evaluation does not establish an optimum for those inputs.
 
@@ -33,7 +33,7 @@ For an explicit experiment, pass `--preset-file presets/common-assembly-hq-v5.js
 | `--ref` | Required | Indexed reference FASTA |
 | `--aligner` | Required | Source aligner |
 | `--aligner-preset` | BAM header or declared-tool mode | Source mode for provenance and consistency checks |
-| `--preset-file` | Fixed common template | Explicit schema-5 AQ/DP override |
+| `--preset-file` | Fixed common template | Explicit schema-5 sequence/DP override |
 | `--sample` | SAMPLE | Output VCF sample name |
 | `-o`, `--output` | results.vcf | Main output path |
 | `-t`, `--threads` | 4 | Workers per haplotype |
@@ -93,6 +93,10 @@ asmSV --aligner minimap2 --bam1 hap1.bam --bam2 hap2.bam \
 ```
 
 The optional feature has execution limits. Failure to resolve a structure is retained in diagnostic output. Existing `--copy-source-*` spellings remain aliases for `--dup-source-*`.
+
+## Alignment diagnostics
+
+`--trace-dir` writes alignment-support, path and candidate diagnostics. `E_effective` is the caller's node reward, not the upstream AS score. The trace no longer contains `native_AS`, `AQ_sequence`, `AQ_effective` or `summary.evaluation_length`; `summary.has_evaluated_bases` retains the explicit evidence-availability check. The schema-5 `aq` parameter group and `.run.json` timing key `stage_seconds.aq` retain their historical names for compatibility, although normalized AQ density is no longer computed.
 
 ## Memory and temporary files
 

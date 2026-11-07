@@ -1,5 +1,15 @@
 # Release changes
 
+## 1.4.0.dev0 — local follow-up after e19c155, 2026-11-07
+
+- Stop reading/storing native AS and remove normalized AQ density, unused block density and the dedicated denominator prefix column.
+- Retain CIGAR difference reconstruction, explicit evidence-availability checks, MAPQ weighting, reward floors and the complete DP objective.
+- Alignment traces retain E_effective and support statistics; native_AS, AQ_sequence, AQ_effective and summary.evaluation_length are removed. summary.has_evaluated_bases records whether evaluated evidence exists.
+- Keep schema-5 scoring keys, including the historical aq parameter group, and the stage_seconds.aq timing key for compatibility. Neither implies an AQ-density calculation.
+- Pass 194 local regression tests and four fixed-input production replays with unchanged scientific output and selected paths.
+
+This follow-up is a local change after the published snapshot. Development tests and evaluation scripts remain on disk but are excluded from the public file tree and distributions.
+
 ## 1.4.0.dev0 — development branch update, 2026-11-07
 
 The historical `release/asmsv-v1.3.0` branch now contains this development version. The previous 1.3.0 snapshot remains available at commit `eb64bc2`. The package and CLI report `1.4.0.dev0`; this branch update does not create a version tag or a GitHub Release.

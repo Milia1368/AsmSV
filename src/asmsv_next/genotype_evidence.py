@@ -10,7 +10,7 @@ from asmsv_next.config import SVConfig
 
 
 def contig_evidence(chain, backbone_indices, query):
-    """Reuse the AQ run index, without parsing an alignment CIGAR again.
+    """Reuse the alignment-evidence run index without reparsing CIGAR.
 
     A reference traversal stops at an SV-sized indel, reference skip, or block
     boundary. Subthreshold edits and substitutions retain SV-level callability.

@@ -212,3 +212,5 @@ The base format is defined by the [VCF specification](https://samtools.github.io
 ## Software identity
 
 Development version 1.4.0.dev0 records `##asmsvVersion=1.4.0.dev0` in every VCF and `software_version` in `.run.json`, alongside per-module source hashes. Earlier 1.3.0 files can lack these explicit version fields. The retired research-only ambiguity trace fields are omitted; production `difference_source` remains available.
+
+The local scoring-diagnostics update retains VCF allele, genotype and event semantics while retiring native-AS and normalized-AQ fields from optional alignment traces. Run manifests identify the exact implementation by per-module hashes; identical version strings can refer to different development commits. See [alignment diagnostics](USAGE.md#alignment-diagnostics) for trace migration.

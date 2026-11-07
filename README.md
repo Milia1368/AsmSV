@@ -17,7 +17,7 @@
 
 AsmSV detects structural variants from two haplotype-resolved genome assemblies aligned to the same reference. It takes one BAM per haplotype and writes VCF 4.2 records with genotype and structural annotations.
 
-This branch provides **1.4.0.dev0**, a development version with CIGAR-first evidence scoring, exact flanked inversion recovery, complete known insertion payloads and independent size-reporting policies. Its historical branch name remains **`release/asmsv-v1.3.0`**; the previous 1.3.0 snapshot is commit `eb64bc2`. The caller uses one common AQ/DP scoring template across supported assembly aligners and retains incomplete-region evidence. BAM sorting caches remain reusable between runs. The package name remains **AsmSV**, and the command remains **`asmSV`**. See [release changes and compatibility](CHANGELOG.md).
+This branch provides **1.4.0.dev0**, a development version with CIGAR-first evidence scoring, exact flanked inversion recovery, complete known insertion payloads and independent size-reporting policies. Its historical branch name remains **`release/asmsv-v1.3.0`**; the previous 1.3.0 snapshot is commit `eb64bc2`. The caller uses one common sequence/DP scoring template across supported assembly aligners and retains incomplete-region evidence. Native AS and normalized AQ density are not retained; CIGAR-based node rewards and MAPQ weighting drive path selection. BAM sorting caches remain reusable between runs. The package name remains **AsmSV**, and the command remains **`asmSV`**. See [release changes and compatibility](CHANGELOG.md).
 
 ### Features
 

@@ -1,9 +1,8 @@
-"""Run-level sequence/structure statistics; all scoring parameters are explicit."""
+"""CIGAR evidence and alignment-support scores in match-equivalent units."""
 from bisect import bisect_left, bisect_right
 from array import array
 from asmsv_next.constants import MATCH_REWARD
 from dataclasses import dataclass
-import math
 from typing import Optional, NamedTuple
 from asmsv_next.alignment_tags import SourcePreset, TagError, synchronize
 from asmsv_next.score_support import Interval, stable_id
@@ -44,7 +43,6 @@ class RawAlignment:
     qs: int
     qe: int
     query_length: int
-    raw_as: Optional[float]
     tags: tuple
     source: SourcePreset
     source_id: str
@@ -81,12 +79,8 @@ class RawAlignment:
         end = start + sum((n for op, n in cigar if op in REFERENCE))
         if data.get('ref_end', end) != end or end <= start or aligned <= 0:
             raise ValueError('CIGAR and reference coordinates disagree')
-        tags = dict(data.get('tags', {}))
-        native = data.get('raw_as', tags.get('AS', data.get('as_score')))
+        tags = {k:v for k,v in data.get('tags', {}).items() if k != 'AS'}
         issues = []
-        if native is not None and (type(native) not in (int, float) or not math.isfinite(native)):
-            issues.append('INVALID_NATIVE_AS')
-            native = None
         mapq = data.get('mapq', 0)
         if type(mapq) is not int or not 0 <= mapq <= 255:
             raise ValueError('Invalid MAPQ')
@@ -104,8 +98,8 @@ class RawAlignment:
         source_id = data.get('source_id', 'unspecified')
         haplotype = data.get('haplotype', 'unspecified')
         identity = stable_id('ALN', source_id, haplotype, name, chrom, start, end, strand, qs, qe, cigar)
-        record_id = stable_id('RAW', identity, mapq, int(data.get('flag', 0)), [(k, repr(v)) for k, v in sorted(tags.items())], native)
-        return cls(name, chrom, start, end, cigar, raw_cigar, mapq, int(data.get('flag', 0)), strand, qs, qe, query_length, native, tuple(sorted(tags.items())), source, source_id, haplotype, identity, record_id, tuple(issues))
+        record_id = stable_id('RAW', identity, mapq, int(data.get('flag', 0)), [(k, repr(v)) for k, v in sorted(tags.items())])
+        return cls(name, chrom, start, end, cigar, raw_cigar, mapq, int(data.get('flag', 0)), strand, qs, qe, query_length, tuple(sorted(tags.items())), source, source_id, haplotype, identity, record_id, tuple(issues))
 
 class Run(NamedTuple):
     qs: int
@@ -130,15 +124,11 @@ class GapEvent:
 @dataclass(frozen=True, slots=True)
 class ScoreSummary:
     sequence_score: Optional[float]
-    evaluation_length: float
+    has_evaluated_bases: bool
     internal_structure_cost: float
     matches: Optional[float]
     mismatches: Optional[float]
     positional: bool
-
-    @property
-    def aq(self):
-        return None if self.sequence_score is None or not self.evaluation_length else self.node_reward / self.evaluation_length
 
     @property
     def node_reward(self):
@@ -188,12 +178,12 @@ class RunIndex:
         self.preset = preset
         self.positive = tuple((r for r in self.runs if r.qe > r.qs and r.op in (0, 1, 7, 8)))
         self.positive_ends = tuple((r.qe for r in self.positive))
-        # Prefix rows hold seven IEEE-754 doubles; identical coefficient rows
+        # Prefix rows hold six IEEE-754 doubles; identical coefficient rows
         # are pooled by evidence class or insertion length. No boxed coefficient
         # row is needed for each run. Arithmetic/accumulation order is unchanged.
         self.coefficients = {}
-        self.prefixes = array('d', [0.0] * 7)
-        previous = [0.0] * 7
+        self.prefixes = array('d', [0.0] * 6)
+        previous = [0.0] * 6
         for run in self.positive:
             n = run.qe - run.qs
             key = (0, run.mismatch_fraction, run.positional) if run.op in ALIGNED else (1, n)
@@ -201,11 +191,11 @@ class RunIndex:
             if row is None:
                 if run.op in ALIGNED:
                     f = run.mismatch_fraction
-                    row = (0.0 if f is None else MATCH_REWARD * (1 - f) - preset.mismatch * f, 0.0, 1.0, 0.0 if f is None else 1 - f, 0.0 if f is None else f, float(f is None), float(not run.positional))
+                    row = (0.0 if f is None else MATCH_REWARD * (1 - f) - preset.mismatch * f, 0.0, 0.0 if f is None else 1 - f, 0.0 if f is None else f, float(f is None), float(not run.positional))
                 elif n >= preset.structural_gap_min:
-                    row = (0.0, preset.gap_cost(n) / n, preset.structural_gap_min / n, 0.0, 0.0, 0.0, 0.0)
+                    row = (0.0, preset.gap_cost(n) / n, 0.0, 0.0, 0.0, 0.0)
                 else:
-                    row = (-preset.gap_cost(n) / n, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0)
+                    row = (-preset.gap_cost(n) / n, 0.0, 0.0, 0.0, 0.0, 0.0)
                 self.coefficients[key] = row
             previous = [a + n * b for a, b in zip(previous, row)]
             self.prefixes.extend(previous)
@@ -213,17 +203,16 @@ class RunIndex:
         if any((a.query_interval.start > b.query_interval.start for a, b in zip(deletions, deletions[1:]))):
             deletions.reverse()
         self.deletion_positions = tuple((g.query_interval.start for g in deletions))
-        points = [(0.0, 0.0, 0.0)]
+        points = [(0.0, 0.0)]
         for gap in deletions:
-            length = gap.reference_interval.length
-            delta = (0.0, gap.cost, float(preset.structural_gap_min)) if gap.structural else (-gap.cost, 0.0, float(length))
+            delta = (0.0, gap.cost) if gap.structural else (-gap.cost, 0.0)
             points.append(tuple((a + b for a, b in zip(points[-1], delta))))
         self.deletion_prefix = tuple(points)
 
     def cumulative(self, q):
         i = bisect_right(self.positive_ends, q)
-        offset = i * 7
-        result = list(self.prefixes[offset:offset+7])
+        offset = i * 6
+        result = list(self.prefixes[offset:offset+6])
         if i < len(self.positive):
             run = self.positive[i]
             length = max(0, min(q, run.qe) - run.qs)
@@ -241,9 +230,12 @@ class RunIndex:
             delta = [b - a for a, b in zip(self.deletion_prefix[lo], self.deletion_prefix[hi])]
             row[0] += delta[0]
             row[1] += delta[1]
-            row[2] += delta[2]
-        known = row[5] < 0.5
-        return ScoreSummary(row[0] if known else None, row[2], row[1], row[3] if known else None, row[4] if known else None, known and row[6] < 0.5)
+        known = row[4] < 0.5
+        # Presence replaces the former positive AQ-denominator check; unknown
+        # differences and empty slices must keep their original admission rules.
+        first = bisect_right(self.positive_ends, start)
+        evaluated = lo < hi or (start < end and first < len(self.positive) and self.positive[first].qs < end)
+        return ScoreSummary(row[0] if known else None, evaluated, row[1], row[2] if known else None, row[3] if known else None, known and row[5] < 0.5)
 
     def local_runs(self, start, end):
         lo = max(0, bisect_right(self.ends, start) - 1)

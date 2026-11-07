@@ -25,7 +25,7 @@ def chromosome_cost(a,b,p):
     base=p.cross_chromosome
     if not base:return 0.
     premium=base*DP_WEAK_TRA_PREMIUM_RATIO
-    # One and two boundary budgets, measured in AQ information rather than bp.
+    # One and two boundary budgets, measured in match-equivalent reward units.
     return base+premium*min(1.,max(0.,2-min(a.as_score,b.as_score)/base))
 
 
@@ -52,10 +52,10 @@ def edge_terms(a,b,preset=None):
 
 
 def overlap_reward(block,start,end):
-    """Signed local AQ reward; floor rescues have only their small uniform credit.
+    """Interval alignment-support score, with proportional credit for floored nodes.
 
     NM-only evidence remains an explicitly estimated slice, never a positional
-    match claim. Simple external nodes fall back to their declared density.
+    match claim. Simple external nodes allocate their node reward by span.
     """
     root=getattr(block,'score_root',None)
     if root is None or getattr(block,'reward_rescued',False):

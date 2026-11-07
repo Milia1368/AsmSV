@@ -42,7 +42,7 @@ def union_length(intervals):
 
 
 def mapped_parts(block,query=None,reference=None,exact=False):
-    """Read the existing AQ index, never rerun the CIGAR SV state machine."""
+    """Read the evidence index without rerunning the CIGAR SV state machine."""
     q0,q1=query or (block.qs,block.qe)
     q0,q1=max(q0,block.qs),min(q1,block.qe)
     if q1<=q0:return

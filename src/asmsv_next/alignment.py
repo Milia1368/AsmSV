@@ -9,8 +9,8 @@ RC_TRANS=str.maketrans('ATCGNatcgn','TAGCNtagcn')
 
 class AlignedSegment:
     __slots__=('q_name','flag','cigar','ref_name','ref_start','ref_end','is_reverse','mapq',
-        'as_score','strand','qs','qe','density','is_valid','is_backbone','score_root',
-        'summary','aq','raw_as','aq_sequence','mapq_factor','rejection_reasons','quality_flags','reward_rescued')
+        'as_score','strand','qs','qe','is_valid','is_backbone','score_root',
+        'summary','mapq_factor','rejection_reasons','quality_flags','reward_rescued')
 
     def __init__(self,from_dict):
         data=from_dict
@@ -23,31 +23,28 @@ class AlignedSegment:
         if self.score_root is None:
             self.score_root=EvidenceRoot(RawAlignment.from_dict(data),SVConfig.CALLER_PRESET.aq)
         self.qs=data.get('qs',self.score_root.raw.qs);self.qe=data.get('qe',self.score_root.raw.qe)
-        self.raw_as=self.score_root.raw.raw_as;self.is_backbone=False
+        self.is_backbone=False
         self._apply_score()
         if '_score_root' not in data:self._refine_edges()
 
     def _apply_score(self):
         p=SVConfig.CALLER_PRESET;self.summary=self.score_root.index.score(self.qs,self.qe)
-        self.aq_sequence=self.summary.aq;self.mapq_factor=p.aq.mapq_factor(self.mapq)
-        self.aq=self.aq_sequence*self.mapq_factor if self.aq_sequence is not None and self.mapq_factor is not None else None
+        self.mapq_factor=p.aq.mapq_factor(self.mapq)
         reward=self.summary.node_reward
         self.reward_rescued=reward is not None and reward<REWARD_FLOOR
         reward=max(REWARD_FLOOR,reward) if reward is not None else None
+        # Historical field name: this is the caller's DP node reward, never BAM AS.
         self.as_score=reward*self.mapq_factor if reward is not None and self.mapq_factor is not None else 0.0
-        self.density=self.as_score/(self.qe-self.qs) if self.qe>self.qs else 0.0
-        # Native AS is diagnostic only, including malformed/nonfinite values.
-        reasons=[x for x in self.score_root.issues if x!='INVALID_NATIVE_AS']
+        reasons=list(self.score_root.issues)
         if not SVConfig.MIN_MAPQ<=self.mapq<255:reasons.append('MAPQ_INELIGIBLE')
-        if self.aq is None:reasons.append('UNKNOWN_DIFFERENCES')
+        if self.summary.sequence_score is None or not self.summary.has_evaluated_bases or self.mapq_factor is None:reasons.append('UNKNOWN_DIFFERENCES')
         if self.as_score<=0:reasons.append('NONPOSITIVE_REWARD')
         if self.qe<=self.qs:reasons.append('EMPTY_QUERY_INTERVAL')
         if not self.summary.positional and (self.qs,self.qe)!=(self.score_root.raw.qs,self.score_root.raw.qe):
             reasons.append('UNLOCATED_SLICE_DIFFERENCES')
         self.rejection_reasons=tuple(sorted(set(reasons)));self.is_valid=not reasons
         self.quality_flags=tuple(x for x in (
-            'INVALID_NATIVE_AS' if 'INVALID_NATIVE_AS' in self.score_root.issues else None,
-            'REWARD_FLOORED' if self.reward_rescued else None) if x)
+            'REWARD_FLOORED' if self.reward_rescued else None,) if x)
 
     def _refine_edges(self):
         if not self.summary.positional:return

@@ -1,4 +1,4 @@
-"""Bounded whole-contig tasks: AQ, global DP, backbone and structural detection."""
+"""Contig tasks: alignment support, global DP, backbone and structure detection."""
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, wait, FIRST_COMPLETED
 from dataclasses import asdict
@@ -24,8 +24,8 @@ def initialize_worker(config,parent_pid):
 
 def describe(block):
     return dict(query=[block.qs,block.qe],reference=[block.ref_name,block.ref_start,block.ref_end,block.strand],
-        native_AS=block.raw_as,mapq=block.mapq,mapq_factor=block.mapq_factor,
-        AQ_sequence=block.aq_sequence,AQ_effective=block.aq,E_effective=block.as_score,
+        mapq=block.mapq,mapq_factor=block.mapq_factor,
+        E_effective=block.as_score,
         summary=asdict(block.summary),rejection_reasons=block.rejection_reasons,
         quality_flags=block.quality_flags,reward_rescued=block.reward_rescued,
         alignment_id=block.score_root.raw.alignment_id,
@@ -55,7 +55,7 @@ def _call_contig_body(name,records,sequence,length,haplotype,trace_dir=None):
     indices,strand=select_backbone(chain,length)
     t3=time.perf_counter()
     if not trace_dir:
-        # AQ/DP have consumed these nodes. The selected chain owns the roots
+        # Scoring and DP have consumed these nodes. The selected chain owns the roots
         # needed downstream; unselected roots need not live through SV parsing.
         del blocks,valid,originals
     structural=None
@@ -69,6 +69,7 @@ def _call_contig_body(name,records,sequence,length,haplotype,trace_dir=None):
         tied=result.tied,rejections=dict(reasons),query_sequence='FASTA' if sequence.fasta_path else 'BAM')
     stats['difference_sources']=dict(difference_sources)
     stats['sequence_backend']='SHARED' if sequence.shared_name else 'FASTA' if sequence.fasta_path else 'COPY'
+    # Retain the historical "aq" timing key for run-manifest compatibility.
     stats['stage_seconds']=dict(aq=t1-t0,global_dp=t2-t1,backbone_dp=t3-t2,
         split_detection=t4-t3-structural.region_seconds,cigar_detection=cigar_seconds,
         region_annotation=structural.region_seconds)
