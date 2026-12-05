@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime,timezone
 import hashlib
+import fcntl
 import json
 import logging
 import os
@@ -21,20 +22,24 @@ import time
 import pysam
 from asmsv_next import __version__
 from asmsv_next.config import SVConfig
-from asmsv_next.constants import fixed_policy
+from asmsv_next.constants import fixed_policy, OVERLAP_RECOVERY
 from asmsv_next.genotype import cluster_and_genotype,cluster_structural_calls
 from asmsv_next.input_io import inspect_headers
-from asmsv_next.pipeline import run_haplotype
+from asmsv_next.pipeline import run_haplotypes
 from asmsv_next.presets import canonical_aligner,mode_from_command,resolve_preset
 from asmsv_next.runtime import arm_parent_death,raise_termination
 from asmsv_next.structures import BedMaskFilter
 from asmsv_next.vcf import write_vcf
+from asmsv_next.resources import ResourceMonitor,usage_snapshot,usage_delta
+from asmsv_next.bam_cache import bam_header,same_dictionary,alignment_signature,has_sort_receipt
 
 logger=logging.getLogger(__name__)
 
 
 def arguments(argv=None):
-    p=argparse.ArgumentParser(prog='asmSV',description=__doc__)
+    p=argparse.ArgumentParser(prog='asmSV',description=__doc__,
+        epilog='Rearrangement junctions are written by default. Use --write-evidence for full projections and detailed JSONL.')
+    p.set_defaults(overlap_resolution=OVERLAP_RECOVERY)
     p.add_argument('--version',action='version',version='AsmSV '+__version__)
     p.add_argument('--aligner',required=True,type=canonical_aligner,choices=('minimap2','winnowmap','vacmap'))
     p.add_argument('--aligner-preset',help='Upstream mode for provenance/validation; inferred from @PG or asm5/asm defaults; does not select caller scores')
@@ -46,22 +51,26 @@ def arguments(argv=None):
     p.add_argument('--output','-o',default='results.vcf');p.add_argument('--threads','-t',type=int,default=4)
     p.add_argument('--work-dir',help='Override the queryname BAM cache directory; by default each cache is stored beside its input BAM')
     p.add_argument('--sequence-transport',choices=('auto','copy'),default='auto',help='Share large BAM-derived query sequences when /dev/shm has space; copy uses the original process transport')
-    p.add_argument('--scratch-dir',help='Temporary BAM sorting and structural evidence directory; defaults to the system temporary directory. Final JSONL evidence is retained with the VCF')
+    p.add_argument('--scratch-dir',help='Temporary BAM sorting and structural evidence directory; defaults to the system temporary directory. Detailed JSONL is retained with --write-evidence')
     p.add_argument('--trace-dir',help='Optional per-contig alignment-support, DP and candidate diagnostics without sequences')
     p.add_argument('--min-mapq',type=int,default=10);p.add_argument('--min-sv',type=int,default=30)
     p.add_argument('--min-inv','--min-inv-size',dest='min_inv',type=int,help='Minimum reported standalone INV size; defaults to --min-sv; does not change CPX frame interpretation')
     p.add_argument('--max-indel-size',type=int,default=-1,help='Inclusive reporting size limit for INS/DEL records; larger records retain their type with OVERSIZE; -1 disables')
     p.add_argument('--max-ref-gap',type=int,default=150000,help='Reference-gap limit for heuristic fallback only; exact pure indels and CIGAR evidence are separate; not a TRA classification rule')
+    p.add_argument('--gap-tol',type=int,default=100,help='Gap tolerance in bp for split-alignment and sequence-gap interpretation (default: 100); lower values admit shorter double gaps to sequence parsing; independent of --min-sv')
     p.add_argument('--max-sv',type=int,default=1500000,help='Retained legacy duplication OVERSIZE threshold, not a universal size filter')
     p.add_argument('--mask',help='Exclude candidates overlapping this BED; not an annotation-only input')
     p.add_argument('--debug',action='store_true')
     p.add_argument('--replacement-realign',choices=('off','fallback'),default='off',help='Optional bounded WFA after unresolved k-mer recovery; requires pywfa')
+    p.add_argument('--repeat-indel-rescue',choices=('on','off'),default='on',help='Bounded recovery of one INS/DEL with at most one substitution in an otherwise unresolved repeated backbone gap (default: on); off replays the preceding detection policy')
     p.add_argument('--seed-max-bases',type=int,default=20000)
     p.add_argument('--seed-max-blocks',type=int,default=1000)
     p.add_argument('--dup-source-search','--copy-source-search',dest='copy_source_search',choices=('off','adjacent','local'),default='adjacent')
     p.add_argument('--dup-source-radius','--copy-source-radius',dest='copy_source_radius',type=int,default=100000,help='Optional local source-start search radius; does not define DUP')
-    p.add_argument('--junction-vcf',action='store_true',help='Write an additional read-only BND projection; does not add main events')
-    p.add_argument('--tandem-target-indels',action='store_true',help='Also write a reference-indel view with exactly equivalent tandem INS at the declared copy target; benchmark representation must be specified')
+    p.add_argument('--write-evidence','--junction-vcf',dest='write_evidence',action='store_true',help='Write the full junction projection and detailed event and region JSONL')
+    p.add_argument('--region-vcf',choices=('on','off'),default='on',help='Include candidate region summaries in the main VCF with FILTER=CRR and GT=./. (default: on)')
+    p.add_argument('--region-ref-gap',type=int,default=100000,help='Maximum reference gap within a candidate region group; annotation only')
+    p.add_argument('--region-query-gap',type=int,default=20000,help='Maximum query gap from the current candidate group extent (default: 20000 bp); annotation only')
     p.add_argument('--vcf-info',choices=('minimal','full'),default='minimal',help='Biological annotations by default; full also exports diagnostic fields')
     p.add_argument('--sample', default='SAMPLE', help='VCF sample name, e.g. HG002')
     p.add_argument('--genotyping', choices=('assembly','evidence','presence'), default='assembly', help='Structured detector: assembly retains dosage estimates with FT confidence flags; evidence makes unsupported counterparts missing; presence reproduces the previous policy')
@@ -73,6 +82,8 @@ def arguments(argv=None):
     if a.min_inv is not None and a.min_inv<1:p.error('min-inv must be positive')
     if a.max_indel_size!=-1 and a.max_indel_size<a.min_sv:p.error('max-indel-size is smaller than min-sv')
     if a.max_ref_gap<1:p.error('max-ref-gap must be positive')
+    if a.gap_tol<1:p.error('gap-tol must be positive')
+    if a.region_ref_gap<0 or a.region_query_gap<0:p.error('Region grouping distances must be nonnegative')
     if a.seed_max_bases<1 or a.seed_max_blocks<1 or a.copy_source_radius<0:p.error('Invalid sequence-check budget')
     if a.replacement_realign=='fallback' and importlib.util.find_spec('pywfa') is None:p.error('--replacement-realign fallback requires the optional pywfa package')
     return a
@@ -102,7 +113,7 @@ def file_digest(path):
 def run_stage(manifest,record,name):
     """Expose long native-library calls without relying on their stderr output."""
     manifest['stage']=name;save_json(record,manifest)
-    started=time.monotonic();stopped=threading.Event()
+    started=time.monotonic();usage_before=usage_snapshot();stopped=threading.Event()
     def heartbeat():
         while not stopped.wait(30):
             logger.info('%s: still running (%.1f s)',name,time.monotonic()-started)
@@ -116,18 +127,38 @@ def run_stage(manifest,record,name):
         stopped.set();thread.join()
         elapsed=time.monotonic()-started
         manifest.setdefault('stage_seconds',{})[name]=elapsed
+        manifest.setdefault('stage_resources',{})[name]=usage_delta(usage_before,usage_snapshot(),elapsed)
         save_json(record,manifest)
         logger.info('%s %s in %.2f s','Finished' if success else 'Stopped',name,elapsed)
 
 
-def sorted_bam(path,provided,work,threads,scratch_dir=None):
-    if provided:
-        if not Path(provided).is_file():raise FileNotFoundError(provided)
-        pysam.quickcheck(str(provided))
-        logger.info('Using supplied queryname BAM: %s',provided)
-        return str(Path(provided).resolve())
+def sorted_bam(path,provided,work,threads,scratch_dir=None,decision=None):
+    started=time.monotonic()
     proof=identity(path);key=hashlib.sha256(json.dumps(proof,sort_keys=True).encode()).hexdigest()[:20]
     source=Path(proof['path'])
+    source_header=bam_header(source)
+    def finish(candidate,action,validation):
+        if decision is not None:
+            decision.update(source=str(source),selected=str(candidate),action=action,validation=validation,
+                seconds=time.monotonic()-started)
+        logger.info('BAM preparation: %s; %s',action,candidate)
+        return str(candidate)
+    if provided:
+        candidate=Path(provided).resolve();candidate_proof=identity(candidate);header=bam_header(candidate)
+        if header.get('HD',{}).get('SO')!='queryname':
+            raise ValueError('Supplied sorted BAM must declare HD.SO=queryname: '+str(candidate))
+        if not same_dictionary(source_header,header):
+            raise ValueError('Supplied sorted BAM reference/read-group dictionary differs from source: '+str(candidate))
+        proven=has_sort_receipt(candidate,proof,candidate_proof)
+        if candidate!=source and not proven:
+            if alignment_signature(source)!=alignment_signature(candidate,require_grouped=True):
+                raise ValueError('Supplied sorted BAM alignment content differs from source: '+str(candidate))
+        if identity(source)!=proof:raise ValueError('Input BAM changed during validation: '+str(source))
+        if identity(candidate)!=candidate_proof:raise ValueError('Supplied sorted BAM changed during validation: '+str(candidate))
+        validation='source/cache receipt + header + quickcheck' if proven else 'full-record-content' if candidate!=source else 'input-header; groups checked during calling'
+        return finish(candidate,'supplied',validation)
+    if source_header.get('HD',{}).get('SO')=='queryname':
+        return finish(source,'input-already-queryname','header; groups checked during calling')
     if work is None:
         out=source.with_name(source.stem+'.asmsv.qname.bam')
         receipt=Path(str(out)+'.json')
@@ -137,21 +168,47 @@ def sorted_bam(path,provided,work,threads,scratch_dir=None):
         # Preserve the pre-1.3.1 explicit --work-dir layout and valid receipts.
         out=work/(key+'.qname.bam');receipt=work/(key+'.json')
     if out.resolve()==source:raise ValueError('Sorting cache must not overwrite the input BAM')
-    if out.exists() and receipt.exists():
+    if receipt.exists():
         try:
             saved=json.loads(receipt.read_text())
+            candidate=Path(saved['cache']['path']) if saved.get('schema')=='asmsv-sort-cache-v2' else out
             if saved==proof or (saved.get('schema')=='asmsv-sort-cache-v1' and
-                    saved.get('source')==proof and saved.get('cache')==identity(out)):
-                pysam.quickcheck(str(out))
-                with pysam.AlignmentFile(str(out),'rb') as stream:
-                    if stream.header.to_dict().get('HD',{}).get('SO')!='queryname':
-                        raise ValueError('Cached BAM does not declare queryname sorting')
-                logger.info('Reusing queryname BAM cache: %s',out);return str(out)
+                    saved.get('source')==proof and saved.get('cache')==identity(out)) or (
+                    saved.get('schema')=='asmsv-sort-cache-v2' and saved.get('source')==proof and saved.get('cache')==identity(candidate)):
+                header=bam_header(candidate)
+                if header.get('HD',{}).get('SO')!='queryname' or not same_dictionary(source_header,header):
+                    raise ValueError('Cached BAM header is incompatible with source')
+                return finish(candidate,'receipt-cache','source/cache path-size-mtime + header + quickcheck')
             logger.info('Sorting cache is stale; rebuilding %s',out)
-        except (OSError,ValueError,AttributeError,pysam.SamtoolsError) as error:
+        except (OSError,ValueError,KeyError,TypeError,AttributeError,pysam.SamtoolsError) as error:
             logger.warning('Sorting cache validation failed for %s: %s; rebuilding',out,error)
     elif out.exists():
-        logger.info('Sorting cache has no source receipt; rebuilding %s',out)
+        logger.info('Sorting cache has no source receipt; checking full alignment content: %s',out)
+    # A cache made by an earlier run beside the input is also usable when a
+    # later run supplies --work-dir. Other qname BAMs need full-content proof.
+    candidates=sorted(set(source.parent.glob('*.bam'))|{out},key=lambda p:(not p.stem.startswith(source.stem),str(p)))
+    signature=None
+    for candidate in candidates:
+        if candidate.resolve()==source or not candidate.is_file() or '.tmp.' in candidate.name:continue
+        try:
+            candidate_proof=identity(candidate);header=bam_header(candidate)
+            if header.get('HD',{}).get('SO')!='queryname' or not same_dictionary(source_header,header):continue
+            if has_sort_receipt(candidate,proof,candidate_proof):
+                save_json(receipt,dict(schema='asmsv-sort-cache-v2',source=proof,cache=candidate_proof,
+                    validation='existing-source-cache-receipt'))
+                return finish(candidate,'discovered-receipt-cache','source/cache path-size-mtime + header + quickcheck')
+            logger.info('Checking existing queryname BAM content: %s',candidate)
+            if signature is None:signature=alignment_signature(source)
+            if signature!=alignment_signature(candidate,require_grouped=True):
+                logger.info('Existing BAM has different alignment content; skipping %s',candidate);continue
+            if identity(source)!=proof:raise ValueError('Input BAM changed during validation: '+str(source))
+            if identity(candidate)!=candidate_proof:continue
+            save_json(receipt,dict(schema='asmsv-sort-cache-v2',source=proof,cache=candidate_proof,
+                validation='full-SAM-record-multiset-and-query-groups',signature=signature))
+            return finish(candidate,'discovered-queryname','full-record-content')
+        except (OSError,ValueError,pysam.SamtoolsError) as error:
+            if identity(source)!=proof:raise ValueError('Input BAM changed during validation: '+str(source)) from error
+            logger.warning('Existing BAM rejected: %s: %s',candidate,error)
     tmp=out.with_name(out.name+'.'+uuid.uuid4().hex+'.tmp.bam')
     try:
         try:tmp.touch(exist_ok=False)
@@ -174,28 +231,61 @@ def sorted_bam(path,provided,work,threads,scratch_dir=None):
         save_json(receipt,dict(schema='asmsv-sort-cache-v1',source=proof,cache=identity(out)))
     finally:
         if tmp.exists():tmp.unlink()
-    return str(out)
+    return finish(out,'sorted-new','samtools sort -n + quickcheck + source identity')
+
+
+OPTIONAL_SUFFIXES = ('.events.jsonl', '.regions.jsonl', '.junctions.vcf',
+                     '.target_indels.vcf', '.sequences.fa', '.sequences.fa.fai')
 
 
 def run(argv=None):
-    started=time.monotonic()
     a=arguments(argv);out=Path(a.output).expanduser().resolve()
     if out.exists() and out.is_dir():out=out/'results.vcf'
     out.parent.mkdir(parents=True,exist_ok=True)
+    suffixes = ('', '.log', '.run.json', '.preset.json', '.resources.json', '.genotypes.json',
+                '.components.vcf', '.indels.vcf', '.rearrangement_junctions.vcf', '.regions.bed', *OPTIONAL_SUFFIXES)
+    if out.suffix=='.gz':suffixes+=('.tbi','.csi')
+    inputs = [Path(p).expanduser().resolve() for p in
+              (a.bam1, a.bam2, a.sorted_bam1, a.sorted_bam2, a.ref, a.query_fasta1, a.query_fasta2, a.mask, a.preset_file) if p]
+    inputs.extend(Path(str(p)+'.fai') for p in (a.ref, a.query_fasta1, a.query_fasta2) if p)
+    destinations = {Path(str(out)+suffix).resolve() for suffix in suffixes}
+    if any(p.resolve() in destinations for p in inputs):
+        raise ValueError('Output name would overwrite an input or its FASTA index: '+str(out))
+    # Lock the existing log inode before changing the run manifest or any view.
+    with open(str(out)+'.log', 'a') as lock:
+        try:fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError('Another AsmSV run is writing this output prefix: '+str(out)) from exc
+        return _run(a, out, argv)
+
+
+def _run(a, out, argv):
+    started=time.monotonic()
     logging.basicConfig(level=logging.DEBUG if a.debug else logging.INFO,
         format='%(asctime)s [%(levelname)s] %(message)s',
         handlers=[logging.StreamHandler(),logging.FileHandler(str(out)+'.log')],force=True)
     if os.environ.get('ASMSV_OWNER_PID'):arm_parent_death(int(os.environ['ASMSV_OWNER_PID']))
     signal.signal(signal.SIGTERM,raise_termination);signal.signal(signal.SIGHUP,raise_termination)
+    from asmsv_next.vcf_annotations import RECORD_ID_POLICY,ANNOTATION_SCHEMA
     manifest=dict(status='RUNNING',software_version=__version__,started_at=datetime.now(timezone.utc).isoformat(),argv=list(argv or sys.argv[1:]),
         implementation=str(Path(__file__).resolve().parent),inputs={},csv_policy='finite-structure-v2',
-        annotation_schema='asmsv-sv-annotation-v3',vcf_info=a.vcf_info,
+        annotation_schema=ANNOTATION_SCHEMA,vcf_info=a.vcf_info,record_id_policy=RECORD_ID_POLICY,
         runtime=dict(python=sys.version,pysam=pysam.__version__,samtools=pysam.__samtools_version__,
             libdeflate=bool(getattr(pysam.config,'HAVE_LIBDEFLATE',False))),stage_seconds={},
         genotyping=a.genotyping,sample=a.sample)
     manifest['implementation_sha256']={path.name:file_digest(path) for path in sorted(Path(__file__).resolve().parent.glob('*.py'))}
     record=Path(str(out)+'.run.json')
-    scratch=None;sequences=None
+    scratch=None
+    managed_optional=set()
+    if record.is_file():
+        try:
+            previous=json.loads(record.read_text())
+            managed_optional.update(previous.get('managed_optional_views', []))
+            managed_optional.update(previous.get('views',{}).values())
+        except (ValueError,OSError):pass
+    managed_optional &= {str(out)+suffix for suffix in OPTIONAL_SUFFIXES}
+    manifest['managed_optional_views']=sorted(managed_optional)
+    resource_monitor=ResourceMonitor(manifest)
     try:
         for key in ('bam1','bam2','ref','query_fasta1','query_fasta2','mask'):
             value=getattr(a,key)
@@ -216,10 +306,14 @@ def run(argv=None):
             SVConfig.MIN_SV_SIZE=a.min_sv;SVConfig.MAX_SV_SIZE=a.max_sv
             SVConfig.MIN_INV_SIZE=a.min_inv;SVConfig.MAX_INDEL_SIZE=a.max_indel_size
             SVConfig.MIN_TRA_SIZE=a.max_ref_gap
+            SVConfig.GAP_TOLERANCE=a.gap_tol
             SVConfig.DETECTOR='structured';SVConfig.REFERENCE_FASTA=str(Path(a.ref).resolve())
             SVConfig.SEED_MAX_BASES=a.seed_max_bases;SVConfig.SEED_MAX_BLOCKS=a.seed_max_blocks
             SVConfig.REPLACEMENT_REALIGN=a.replacement_realign
+            SVConfig.REPEAT_INDEL_RESCUE=a.repeat_indel_rescue=='on'
+            SVConfig.OVERLAP_RESOLUTION=a.overlap_resolution
             SVConfig.VCF_INFO=a.vcf_info
+            SVConfig.REGION_REF_GAP=a.region_ref_gap;SVConfig.REGION_QUERY_GAP=a.region_query_gap
             SVConfig.GENOTYPING=a.genotyping
             SVConfig.SAMPLE_NAME=a.sample
             SVConfig.SEQUENCE_TRANSPORT=a.sequence_transport
@@ -234,6 +328,8 @@ def run(argv=None):
                 mode_origin='user' if a.aligner_preset else 'header' if modes else 'declared-tool-default')
             save_json(str(out)+'.preset.json',preset.to_dict());save_json(record,manifest)
             logger.info('Resolved %s; score unit=%s; preset SHA256=%s',preset.id,preset.score_unit,preset.fingerprint)
+            logger.info('Gap tolerance: %d bp; minimum SV size: %d bp',a.gap_tol,a.min_sv)
+            logger.info('Query-overlap recovery: %s; inferred boundaries are annotated',a.overlap_resolution)
             work=Path(a.work_dir).expanduser().resolve() if a.work_dir else None
             if a.scratch_dir:Path(a.scratch_dir).mkdir(parents=True,exist_ok=True)
             scratch=tempfile.TemporaryDirectory(prefix='asmsv-structures-',dir=a.scratch_dir)
@@ -244,20 +340,24 @@ def run(argv=None):
             paths=[]
             for label,path,provided in (('hap1',a.bam1,a.sorted_bam1),('hap2',a.bam2,a.sorted_bam2)):
                 with run_stage(manifest,record,'prepare_'+label):
-                    paths.append(sorted_bam(path,provided,work,a.threads,a.scratch_dir))
+                    decision=manifest.setdefault('bam_preparation',{}).setdefault(label,{})
+                    paths.append(sorted_bam(path,provided,work,a.threads,a.scratch_dir,decision=decision))
                     manifest['sorted_bams']=list(paths)
             inspect_headers(paths,ref,a.aligner)
             trace=str(Path(a.trace_dir).resolve()) if a.trace_dir else None
+            SVConfig.DETAILED_EVIDENCE = a.write_evidence
             if trace:Path(trace).mkdir(parents=True,exist_ok=True)
             mask=BedMaskFilter(a.mask)
-            with run_stage(manifest,record,'call_hap1'):
-                h1,s1=run_haplotype(paths[0],'hap1',a.threads,mask,a.query_fasta1,trace)
-            with run_stage(manifest,record,'call_hap2'):
-                h2,s2=run_haplotype(paths[1],'hap2',a.threads,mask,a.query_fasta2,trace)
+            hap_runtime=manifest.setdefault('haplotype_runtime',{'hap1':{},'hap2':{}})
+            with run_stage(manifest,record,'call_haplotypes'):
+                (h1,s1),(h2,s2)=run_haplotypes([(paths[0],'hap1',a.query_fasta1),(paths[1],'hap2',a.query_fasta2)],
+                    a.threads,mask,trace,hap_runtime)
             from asmsv_next.relocation import link_relocations
-            relations=link_relocations(h1,'hap1',ref,SVConfig.STRUCTURE_DIR)+link_relocations(h2,'hap2',ref,SVConfig.STRUCTURE_DIR)
+            relocation_index={}
+            with run_stage(manifest,record,'link_relocations'):
+                relations=link_relocations(h1,'hap1',ref,by_contig=relocation_index)+link_relocations(h2,'hap2',ref,by_contig=relocation_index)
             manifest['relocation_summary']=dict(relations=len(relations),scope='HAPLOTYPE_DELETION_CANDIDATES')
-            writing_started=time.monotonic()
+            writing_started=time.monotonic();writing_usage=usage_snapshot()
             manifest['stage']='genotype_and_write';save_json(record,manifest)
             logger.info('Starting cross-haplotype genotyping and output')
             from asmsv_next.allele_normalization import canonical_insertions
@@ -266,40 +366,59 @@ def run(argv=None):
                 if c.info.get('PARENT_EVENT'):
                     c.info['PARENT_EVENT']=','.join(sorted({aliases.get(k,k) for k in c.info['PARENT_EVENT'].split(',')}))
             contigs={name:ref.get_reference_length(name) for name in ref.references}
-            primary=[c for c in variants if c.info.get('ROLE')!='COMPONENT']
+            primary=[c for c in variants if c.info.get('ROLE')!='COMPONENT' and c.type!='BND']
             from asmsv_next.genotype_evidence import GenotypeEvidence,summarize_genotypes
             evidence=None
             if a.genotyping!='presence':
+                evidence_started=time.perf_counter()
                 bundles=(dict(haplotype=s['haplotype'],genotyping=s.pop('_genotyping')) for s in s1+s2)
                 evidence=GenotypeEvidence(bundles,flank=preset.aq.min_anchor)
+                manifest.setdefault('genotyping_seconds',{})['index']=time.perf_counter()-evidence_started
             genotype_summary={}
             record_maps=[]
             region_links=defaultdict(list)
-            from asmsv_next.sequence_output import SequenceStore
-            sequences=SequenceStore(str(out)+'.sequences.fa')
             def output_view(calls,path,view):
                 from asmsv_next.structures import apply_indel_size_policy
                 apply_indel_size_policy(calls)
-                if evidence is not None:evidence.apply(calls,policy=a.genotyping)
-                for candidate in calls:sequences.annotate(candidate)
-                genotype_summary[view]=summarize_genotypes(calls)
+                variant_calls=[c for c in calls if c.info.get('ROLE') not in ('REGION','SWITCH_EVIDENCE','SINGLE_BREAKEND')]
+                if evidence is not None:
+                    evidence_started=time.perf_counter()
+                    evidence.apply(variant_calls,policy=a.genotyping)
+                    manifest.setdefault('genotyping_seconds',{}).setdefault('apply',{})[view]=time.perf_counter()-evidence_started
+                genotype_summary[view]=summarize_genotypes(variant_calls)
+                if not a.write_evidence:
+                    return write_vcf(calls,str(path),contigs,ref,view=view)
                 mapping=Path(SVConfig.STRUCTURE_DIR,view+'.records.jsonl')
                 with mapping.open('w',buffering=4*1024*1024) as records:
                     def save_record(data):
                         records.write(json.dumps(data,ensure_ascii=False,allow_nan=False)+'\n')
                         for region_id in str(data['info'].get('REGION_ID','')).split(','):
                             if region_id:region_links[region_id].append((view,data['record_id']))
-                    write_vcf(calls,str(path),contigs,ref,view=view,record_sink=save_record)
+                    count=write_vcf(calls,str(path),contigs,ref,view=view,record_sink=save_record)
                 record_maps.append(mapping)
-            output_view(primary,out,'main')
+                return count
+            from asmsv_next.evidence_output import prepare_evidence
+            contig_spool,region_spool,region_records,junction_haps,evidence_stats=prepare_evidence(
+                SVConfig.STRUCTURE_DIR,aliases,contigs,mask,relocation_index,
+                include_regions=a.region_vcf=='on',include_junctions=True, detailed=a.write_evidence)
+            manifest['evidence_preparation']=evidence_stats
+            manifest['regional_annotations']=dict(enabled=a.region_vcf=='on',records=len(region_records),
+                reference_gap=a.region_ref_gap,query_gap=a.region_query_gap,
+                collection_seconds=evidence_stats['region_conversion_seconds'],counts_as_variant=False)
+            from asmsv_next.output_views import link_main_junctions, mirror_junction_owners
+            structural_haps = [junction_haps['structural_'+h] for h in ('hap1','hap2')]
+            paired = cluster_and_genotype(*structural_haps)
+            switches = junction_haps['switch_evidence']
+            main_records, junction_owners = link_main_junctions(primary, paired, switches, contigs)
+            rows=output_view(main_records + region_records,out,'main')
+            main_ids = {c.id for c in main_records} if a.write_evidence else None
+            del main_records
             components=Path(str(out)+'.components.vcf');indels=Path(str(out)+'.indels.vcf');graph=Path(str(out)+'.events.jsonl')
             output_view([c for c in variants if c.info.get('ROLE')=='COMPONENT'],components,'components')
             # A source-coordinate edit in an added copy is not a reference-locus DEL.
             def reference_indels(calls):
                 return [c for c in calls if c.type in ('INS','DEL') and not (
-                    c.info.get('ROLE')=='COMPONENT' and c.info.get('ALLELE_CONTEXT') in ('ADDED_DUPLICATE','DUPLICATION_JUNCTION'))]
-            from asmsv_next.allele_normalization import canonical_tandem_indels
-            parents={c.id:c for c in h1+h2 if c.type=='DUP'}
+                    c.info.get('ROLE')=='COMPONENT' and c.info.get('ALLELE_CONTEXT') in ('ADDED_DUPLICATE','DUPLICATION_JUNCTION','INCOMING_SEGMENT','SOURCE_JUNCTION'))]
             normalized_haps=[canonical_insertions(reference_indels(calls),ref,indel_view=True) for calls in (h1,h2)]
             projected=cluster_and_genotype(
                 *normalized_haps)
@@ -307,54 +426,50 @@ def run(argv=None):
                 if c.info.get('PARENT_EVENT'):
                     c.info['PARENT_EVENT']=','.join(sorted({aliases.get(k,k) for k in c.info['PARENT_EVENT'].split(',')}))
             output_view(projected,indels,'indels')
-            target_indels=None
-            if a.tandem_target_indels:
-                target_indels=Path(str(out)+'.target_indels.vcf')
-                target_calls=cluster_and_genotype(*(canonical_tandem_indels(calls,parents,ref) for calls in normalized_haps))
-                for candidate in target_calls:
-                    if candidate.info.get('PARENT_EVENT'):
-                        candidate.info['PARENT_EVENT']=','.join(sorted({aliases.get(k,k) for k in candidate.info['PARENT_EVENT'].split(',')}))
-                output_view(target_calls,target_indels,'target_indels')
-            region_spool=Path(SVConfig.STRUCTURE_DIR,'regions.spool.jsonl')
-            with graph.open('w',buffering=4*1024*1024) as stream,region_spool.open('w',buffering=4*1024*1024) as region_stream:
-                junction_haps={'hap1':[],'hap2':[]}
-                stream.write(json.dumps(dict(record_kind='EVENT_ALIASES',aliases=aliases),ensure_ascii=False)+'\n')
-                for relation in relations:stream.write(json.dumps(relation,ensure_ascii=False,allow_nan=False)+'\n')
-                for mapping in record_maps:
-                    with mapping.open() as records:shutil.copyfileobj(records,stream)
-                for path in sorted(Path(SVConfig.STRUCTURE_DIR).glob('*.json')):
-                    data=json.loads(path.read_text());data['record_kind']='CONTIG'
-                    stream.write(json.dumps(data,ensure_ascii=False,allow_nan=False)+'\n')
-                    for region in data.get('regions',[]):
-                        region_stream.write(json.dumps(region,ensure_ascii=False,allow_nan=False)+'\n')
-                    if a.junction_vcf:
-                        from asmsv_next.output_views import junction_candidates
-                        junction_haps[data['haplotype']].extend(junction_candidates(data,aliases))
-            manifest['views']=dict(components=str(components),indels=str(indels),events=str(graph))
-            if target_indels is not None:manifest['views']['target_indels']=str(target_indels)
-            if a.junction_vcf:
+            manifest['views']=dict(components=str(components),indels=str(indels))
+            rearrangements=Path(str(out)+'.rearrangement_junctions.vcf')
+            output_view(paired + switches,rearrangements,'rearrangement_junctions')
+            manifest['views']['rearrangement_junctions']=str(rearrangements)
+            if a.write_evidence:
                 junction_path=Path(str(out)+'.junctions.vcf')
-                output_view(cluster_and_genotype(junction_haps['hap1'],junction_haps['hap2']),junction_path,'junctions')
-                with graph.open('a',buffering=4*1024*1024) as stream,record_maps[-1].open() as records:shutil.copyfileobj(records,stream)
+                full_pairs = cluster_and_genotype(junction_haps['hap1'],junction_haps['hap2'])
+                mirror_junction_owners(full_pairs, junction_owners, main_ids)
+                output_view(full_pairs,junction_path,'junctions')
                 manifest['views']['junctions']=str(junction_path)
+                temporary_graph=graph.with_name(graph.name+'.'+uuid.uuid4().hex+'.tmp')
+                try:
+                    with temporary_graph.open('w',buffering=4*1024*1024) as stream:
+                        stream.write(json.dumps(dict(record_kind='EVENT_ALIASES',aliases=aliases),ensure_ascii=False)+'\n')
+                        for relation in relations:stream.write(json.dumps(relation,ensure_ascii=False,allow_nan=False)+'\n')
+                        for mapping in [*record_maps,contig_spool]:
+                            with mapping.open() as records:shutil.copyfileobj(records,stream)
+                    os.replace(temporary_graph,graph)
+                finally:
+                    temporary_graph.unlink(missing_ok=True)
+                manifest['views'].update(junctions=str(junction_path),events=str(graph))
             from asmsv_next.region_output import write_regions
-            region_report=write_regions(SVConfig.STRUCTURE_DIR,record_maps,out,aliases,contigs,mask_applied=bool(a.mask),record_links=region_links,region_source=region_spool)
-            manifest['views'].update(regions=region_report['jsonl'],regions_bed=region_report['bed'])
+            region_report=write_regions(SVConfig.STRUCTURE_DIR,record_maps,out,aliases,contigs,mask_applied=bool(a.mask),record_links=region_links,region_source=region_spool,detailed=a.write_evidence)
+            manifest['views']['regions_bed']=region_report['bed']
+            if a.write_evidence:manifest['views']['regions']=region_report['jsonl']
             manifest['region_summary']=region_report
-            sequences.finish()
-            manifest['views']['sequences']=str(sequences.path)
-            if sequences.seen:manifest['views']['sequence_index']=str(sequences.path)+'.fai'
-            manifest['sequence_summary']=dict(unique_payloads=len(sequences.seen),bases=sum(sequences.seen.values()))
             genotype_report=Path(str(out)+'.genotypes.json')
             save_json(genotype_report,dict(schema='asmsv-genotypes-v1',sample=a.sample,policy=a.genotyping,views=genotype_summary))
             manifest['genotype_summary']=genotype_summary
             manifest['genotype_report']=str(genotype_report)
             manifest['genotype_report_sha256']=file_digest(genotype_report)
             manifest['view_sha256']={k:file_digest(v) for k,v in manifest['views'].items()}
-            with pysam.VariantFile(str(out)) as stream:rows=sum(1 for _ in stream)
             manifest.update(status='COMPLETE',contigs=s1+s2,output_rows=rows,
                 output_sha256=file_digest(out),sorted_bams=paths)
             manifest['stage_seconds']['genotype_and_write']=time.monotonic()-writing_started
+            worker_sums=defaultdict(float)
+            for summary in s1+s2:
+                for name,seconds in summary.get('stage_seconds',{}).items():worker_sums[name]+=seconds
+            manifest['worker_stage_seconds_sum']=dict(worker_sums)
+            manifest.setdefault('stage_resources',{})['genotype_and_write']=usage_delta(
+                writing_usage,usage_snapshot(),manifest['stage_seconds']['genotype_and_write'])
+            for old in managed_optional - set(manifest['views'].values()):
+                Path(old).unlink(missing_ok=True)
+            manifest.pop('managed_optional_views', None)
             manifest['stage']='complete'
             logger.info('Completed: %s; %d VCF records',out,rows)
     except BaseException as error:
@@ -362,16 +477,29 @@ def run(argv=None):
         logger.exception('Caller failed')
         raise
     finally:
+        if manifest.get('stage')=='genotype_and_write':
+            # Preserve stage timings on output failure as well as on success.
+            elapsed=time.monotonic()-writing_started
+            manifest['stage_seconds']['genotype_and_write']=elapsed
+            manifest.setdefault('stage_resources',{})['genotype_and_write']=usage_delta(writing_usage,usage_snapshot(),elapsed)
+        manifest['resources']=resource_monitor.finish()
+        resource_report=Path(str(out)+'.resources.json')
+        save_json(resource_report,dict(**manifest['resources'],stage_seconds=manifest['stage_seconds'],
+            stage_resources=manifest.get('stage_resources',{}),genotyping_seconds=manifest.get('genotyping_seconds',{}),
+            haplotype_runtime=manifest.get('haplotype_runtime',{}),worker_stage_seconds_sum=manifest.get('worker_stage_seconds_sum',{}),
+            status=manifest['status'],output=str(out)))
+        manifest['resource_report']=str(resource_report)
         manifest['elapsed_seconds']=time.monotonic()-started
         manifest['finished_at']=datetime.now(timezone.utc).isoformat();save_json(record,manifest)
-        if sequences is not None:sequences.abort()
         if scratch is not None:scratch.cleanup()
     return 0
 
 
 def main():
     try:return run()
-    except (Exception,KeyboardInterrupt):return 1
+    except (Exception,KeyboardInterrupt) as error:
+        logger.error('%s',error)
+        return 1
 
 
 if __name__=='__main__':sys.exit(main())

@@ -1,3 +1,6 @@
+from asmsv_next.constants import OVERLAP_RECOVERY
+
+
 class SVConfig:
     """
     Global parameter configuration for the Long-read Assembly SV detection tool.
@@ -25,12 +28,18 @@ class SVConfig:
     DETECTOR = 'structured'
     REFERENCE_FASTA = None
     STRUCTURE_DIR = None
+    DETAILED_EVIDENCE = True
     SEED_MAX_BASES = 20000
     SEED_MAX_BLOCKS = 1000
     REPLACEMENT_REALIGN = 'off'
+    REPEAT_INDEL_RESCUE = True
+    # Fixed production policy; alternative values are used only by mechanism tests.
+    OVERLAP_RESOLUTION = OVERLAP_RECOVERY
     COPY_SOURCE_SEARCH = 'adjacent'
     COPY_SOURCE_RADIUS = 100000
     VCF_INFO = 'minimal'
+    REGION_REF_GAP = 100000
+    REGION_QUERY_GAP = 20000
     GENOTYPING = 'assembly'
     SAMPLE_NAME = 'SAMPLE'
     SEQUENCE_TRANSPORT = 'auto'

@@ -1,4 +1,4 @@
-"""Bounded exact sequence recovery between already selected anchors.
+"""Bounded sequence recovery between already selected anchors.
 
 No aligner is imported on the default path. Coordinates returned here are local,
 0-based interbase coordinates along the query-oriented reference residual.
@@ -28,6 +28,46 @@ class SequenceCheck:
     method: str = 'EXACT'
     alignment: list = field(default_factory=list)
     alternative_homologies: list = field(default_factory=list)
+
+
+def single_indel_with_substitutions(query, reference, *, max_mismatches=1):
+    """Fit one net indel, comparing every retained base at every gap placement.
+
+    Linear time and memory in the shorter input. Accept only a unique optimum;
+    a shared repeat seed is not required to be unique. No claim of historical
+    breakpoint uniqueness or general multi-edit reconstruction is made.
+    Caller-side bounds and context checks are deliberately separate.
+    """
+    query, reference = query.upper(), reference.upper()
+    if len(query)==len(reference) or set(query+reference)-set('ACGT'):
+        return None
+    insertion=len(query)>len(reference)
+    longer,shorter=(query,reference) if insertion else (reference,query)
+    n=len(shorter);delta=len(longer)-n
+    prefix=[0]*(n+1);suffix=[0]*(n+1)
+    for i in range(n):prefix[i+1]=prefix[i]+(shorter[i]!=longer[i])
+    for i in range(n-1,-1,-1):suffix[i]=suffix[i+1]+(shorter[i]!=longer[i+delta])
+    best=n+1;cut=0;ties=0
+    for i in range(n+1):
+        cost=prefix[i]+suffix[i]
+        if cost<best:best,cut,ties=cost,i,1
+        elif cost==best:ties+=1
+    if best>max_mismatches or ties!=1:return None
+    alignment=[]
+    def add(operation,length=1):
+        if not length:return
+        if alignment and alignment[-1][0]==operation:alignment[-1][1]+=length
+        else:alignment.append([operation,length])
+    for i in range(n+1):
+        if i==cut:add(1 if insertion else 2,delta)
+        if i<n:add(7 if shorter[i]==longer[i+(delta if i>=cut else 0)] else 8)
+    if insertion:
+        change=dict(type='INS',query=[cut,cut+delta],reference=[cut,cut],
+                    length=delta,sequence=query[cut:cut+delta])
+    else:
+        change=dict(type='DEL',query=[cut,cut],reference=[cut,cut+delta],length=delta,sequence='')
+    return SequenceCheck('EXPLAINED',changes=[change],method='SINGLE_INDEL_SUBSTITUTION',
+                         alignment=alignment)
 
 
 def shared_seed(query, reference, k):
@@ -226,8 +266,8 @@ def exact_inverse_edit(query,reference,*,k=16,min_edit=30,max_bases=40000,min_co
 def check_sequence(query, reference, *, k=16, max_bases=20000, max_blocks=1000,
                    min_gap=100, max_ref_gap=150000, realign='off', preset=None):
     query,reference=query.upper(),reference.upper()
-    if any(c not in 'ACGT' for c in query):return SequenceCheck('ASSEMBLY_GAP',issues=['ASSEMBLY_GAP'])
-    if any(c not in 'ACGT' for c in reference):return SequenceCheck('REFERENCE_GAP',issues=['REFERENCE_GAP'])
+    if query.strip('ACGT'):return SequenceCheck('ASSEMBLY_GAP',issues=['ASSEMBLY_GAP'])
+    if reference.strip('ACGT'):return SequenceCheck('REFERENCE_GAP',issues=['REFERENCE_GAP'])
     if query==reference:
         return SequenceCheck('HOMOLOGY_RESTORED',homologies=[[0,len(query),0,len(reference)]])
     if len(query)>=k and query==reverse_complement(reference):

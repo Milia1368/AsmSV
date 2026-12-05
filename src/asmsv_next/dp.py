@@ -7,7 +7,11 @@ from asmsv_next.constants import (DP_TERMINAL_RATE, DP_EXCESS_OVERLAP_START,
 
 
 def node_key(b):
-    return (b.qs,b.qe,b.ref_name,b.strand,b.ref_start,b.ref_end,tuple(b.cigar),b.as_score)
+    root=getattr(b,'score_root',None)
+    # Equal geometry and total reward can still have different overlap costs
+    # (e.g. MD puts a mismatch on opposite sides of the next block's start).
+    record = root.raw.record_id if root is not None else ''
+    return (b.qs,b.qe,b.ref_name,b.strand,b.ref_start,b.ref_end,tuple(b.cigar),b.as_score,record)
 
 
 def oriented(b):
@@ -85,12 +89,15 @@ class PathResult:
 def solve_path(nodes,query_length,*,collinear=False,preset=None):
     p=preset or SVConfig.CALLER_PRESET.dp
     if type(query_length) is not int or query_length<0:raise ValueError('Invalid contig length')
-    blocks=sorted((b for b in nodes if b.is_valid and b.as_score>0),key=node_key)
-    if any(not 0<=b.qs<b.qe<=query_length or not math.isfinite(b.as_score) for b in blocks):
-        raise ValueError('Invalid DP node coordinates/reward')
     unique={}
-    for b in blocks:unique.setdefault(node_key(b),b)
-    blocks=list(unique.values());scores=[];parents=[];sizes=[];counts=[];evaluated=0
+    for b in nodes:
+        if not (b.is_valid and b.as_score>0):continue
+        if not 0<=b.qs<b.qe<=query_length or not math.isfinite(b.as_score):
+            raise ValueError('Invalid DP node coordinates/reward')
+        unique.setdefault(node_key(b),b)
+    blocks=[unique[key] for key in sorted(unique)]
+    del unique
+    scores=[];parents=[];sizes=[];counts=[];evaluated=0
     for j,b in enumerate(blocks):
         best=b.as_score-DP_TERMINAL_RATE*b.qs;parent=-1;size=1;count=1
         for i in range(j):

@@ -8,6 +8,7 @@ import pysam
 from asmsv_next.alignment_tags import source_from_header
 from asmsv_next.config import SVConfig
 from asmsv_next.presets import canonical_aligner, mode_from_command
+from asmsv_next.sequence_check import reverse_complement
 
 
 @lru_cache(maxsize=4)
@@ -79,23 +80,30 @@ def _query_provider(reads,name,length,query_fasta):
         fasta=fasta_handle(query_fasta)
         if name not in fasta.references or fasta.get_reference_length(name)!=length:
             raise ValueError(f'Original assembly FASTA missing {name} or contig length differs')
-        samples=[r for r in reads if r.query_length and r.query_sequence is not None]
-        if samples:
-            r=min(samples,key=lambda x:x.query_length)
-            sequence=r.get_forward_sequence()
+        # SEQ access decodes and caches the entire BAM string. Select by cheap
+        # length metadata first, then decode only the chosen endpoint sample.
+        # The stable sort preserves min()'s original first-equal-record policy.
+        for r in sorted((r for r in reads if r.query_length),key=lambda x:x.query_length):
+            sequence=r.query_sequence
+            if sequence is None:continue
             clips=r.cigartuples or []
             left_h=clips[0][1] if clips and clips[0][0]==5 else 0
             right_h=clips[-1][1] if clips and clips[-1][0]==5 else 0
             start=right_h if r.is_reverse else left_h
             end=start+len(sequence)
             width=min(64,len(sequence))
-            if (sequence[:width].upper()!=fasta.fetch(name,start,start+width).upper() or
-                    sequence[-width:].upper()!=fasta.fetch(name,end-width,end).upper()):
+            first,last=sequence[:width].upper(),sequence[-width:].upper()
+            if r.is_reverse:
+                first,last=reverse_complement(last),reverse_complement(first)
+            if (first!=fasta.fetch(name,start,start+width).upper() or
+                    last!=fasta.fetch(name,end-width,end).upper()):
                 raise ValueError('Assembly FASTA/BAM sequence endpoint sample differs: '+name)
+            break
         return QuerySequence(name,length,fasta_path=query_fasta)
-    complete=[r for r in reads if r.query_length==length and r.query_sequence is not None]
-    if not complete:return None
-    r=min(complete,key=lambda x:(bool(x.flag&0x900),-x.mapping_quality,x.flag,x.reference_id,x.reference_start))
+    r=next((r for r in sorted((r for r in reads if r.query_length==length),
+        key=lambda x:(bool(x.flag&0x900),-x.mapping_quality,x.flag,x.reference_id,x.reference_start))
+        if r.query_sequence is not None),None)
+    if r is None:return None
     return QuerySequence(name,length,sequence=r.get_forward_sequence())
 
 
@@ -112,10 +120,17 @@ def bam_groups(path,haplotype,query_fasta=None,sequence_transform=None):
             reads=list(group)
             if any(r.has_tag('CG') and isinstance(r.get_tag('CG'),str) for r in reads):
                 raise ValueError(f'{name}: text CG:Z is unsupported; retain real CIGAR, avoid VACmap --L')
-            mapped=[r for r in reads if not r.is_unmapped and r.cigartuples]
+            mapped=[]
+            lengths=set()
+            for r in reads:
+                if not r.is_unmapped:
+                    full_length = r.infer_read_length()  # includes hard-clipped query bases
+                    if full_length is None and not r.cigartuples:
+                        continue
+                    mapped.append(r)
+                    lengths.add(full_length or 0)
             if not mapped:continue
             if not any(SVConfig.MIN_MAPQ<=r.mapping_quality<255 for r in mapped):continue
-            lengths={sum(n for op,n in r.cigartuples if op in (0,1,4,5,7,8)) for r in mapped}
             if len(lengths)!=1:raise ValueError('BAM full query coordinates disagree: '+name)
             length=lengths.pop();sequence=_query_provider(reads,name,length,query_fasta)
             if sequence is None:

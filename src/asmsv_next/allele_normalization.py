@@ -61,7 +61,7 @@ def canonical_insertions(calls,reference,*,indel_view=False,limit=15):
         sequence=call.info.get('SEQ','')
         if (call.type!='INS' or not sequence or call.end!=call.pos or
                 not indel_view and call.info.get('ROLE') in ('COMPONENT','PROJECTION') or
-                any(c not in 'ACGT' for c in sequence)):
+                sequence.strip('ACGT')):
             answer.append(call);continue
         p=call.pos
         try:flank=reference.fetch(call.chrom,max(1,p-limit-1),p).upper()

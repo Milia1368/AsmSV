@@ -14,7 +14,7 @@ import re
 import tempfile
 from urllib.parse import quote
 
-from asmsv_next.cpx_diagram import diagrams_for_event
+from asmsv_next.cpx_diagram import allele_cuts, diagrams_for_event
 from asmsv_next.csv_scope import csv_class, composite_class, POLICY
 
 
@@ -149,10 +149,26 @@ def breakpoint_entries(event):
         c = event['main']
         if int(info.get('INS_LEN', 0)) <= 0 or int(info.get('DEL_LEN', 0)) <= 0:
             raise ValueError(f"{event['id']}: DELINS requires INS_LEN and DEL_LEN")
-        add('DEL', c['chrom'], c['pos'], c['end'], int(info['DEL_LEN']))
-        add('INS', c['chrom'], c['pos'], c['pos'], int(info['INS_LEN']))
+        start,end=allele_cuts(c)
+        add('DEL', c['chrom'], start, end, int(info['DEL_LEN']))
+        add('INS', c['chrom'], start, start, int(info['INS_LEN']))
     elif not intervals:
-        raise ValueError(f"{event['id']}: CPX_INTERVALS missing; cannot safely export the framework")
+        # Single-source insertion templates can encode their source as an
+        # explicit interval, even when no CPX_INTERVALS entry was emitted.
+        source_frames = ('TEMPLATED_INSERTION', 'INTERCHROMOSOMAL_INSERTION')
+        required = ('SOURCE_CHR', 'SOURCE_START', 'SOURCE_END')
+        source_insertion = info.get('CPX_TYPE') in source_frames or info.get('FRAME') in source_frames
+        if not source_insertion or any(info.get(key) in (None, '', '.') for key in required):
+            raise ValueError(f"{event['id']}: CPX_INTERVALS missing; cannot safely export the framework")
+        start, end = int(info['SOURCE_START']), int(info['SOURCE_END'])
+        if start >= end:
+            raise ValueError(f"{event['id']}: invalid insertion source interval")
+        add('INS', info['SOURCE_CHR'], start, end, end - start)
+        # The minimal profile can represent a point target only in POS/END.
+        # A replacement target spans an interval and has no single implied cut.
+        parent = event['main']
+        if 'TARGET_POS' not in info and 'END' in info and parent['pos'] == parent['end']:
+            add('TARGET', parent['chrom'], parent['pos'], parent['pos'], 0)
     for interval in intervals:
         match = re.fullmatch(r'([^_]+)_(.+):(\d+)-(\d+)', interval)
         if not match:
@@ -162,7 +178,8 @@ def breakpoint_entries(event):
         add(kind, chrom, start, end, end - start)
     for child in event['components']:
         ci = child['info']
-        kind, chrom, start, end = child['type'], child['chrom'], child['pos'], child['end']
+        kind, chrom = child['type'], child['chrom']
+        start, end = allele_cuts(child)
         if event['main']['type']=='DUP' and kind=='INS' and ci.get('INS_ORIGIN')=='DUPLICATION':
             # This is the same copied allele's INS view, not another novel INS.
             continue
@@ -398,9 +415,9 @@ function canvas(parent,height){const box=node('div',undefined,parent,'scroll'),s
 function table(parent,heads,rows){const box=node('div',undefined,parent,'scroll'),t=node('table',undefined,box),h=node('tr',undefined,node('thead',undefined,t));heads.forEach(x=>node('th',x,h));const b=node('tbody',undefined,t);rows.forEach(r=>{const tr=node('tr',undefined,b);r.forEach(x=>node('td',String(x??'.'),tr));});}
 function formats(samples){return Object.entries(samples).map(([s,v])=>s+': '+Object.entries(v).map(([k,x])=>k+'='+x).join(' ')).join('；')||'无样本字段';}
 const colors={INV:'#7659b4',DEL:'#c66565',DUP:'#398d9b',INS:'#cc933e'};
-const contextNames={REFERENCE:'原位参考编辑',ADDED_DUPLICATE:'新增拷贝内编辑',DUPLICATION_JUNCTION:'复制连接处编辑'};
+const contextNames={REFERENCE:'原位参考编辑',ADDED_DUPLICATE:'新增拷贝内编辑',DUPLICATION_JUNCTION:'复制连接处编辑',INCOMING_SEGMENT:'插入片段内编辑',SOURCE_JUNCTION:'来源片段连接处编辑'};
 const classNames={COMPOSITE:'复合结构（未细分）',INV_WITH_EDITS:'倒位伴随编辑',DUP_WITH_EDITS:'复制伴随编辑',MULTISOURCE_INSERTION:'多来源插入',REPLACEMENT:'DEL＋INS 替换',INVERTED_DUPLICATION:'倒向复制',DISPERSED_DUPLICATION:'分散复制',INVERTED_DISPERSED_DUPLICATION:'倒向分散复制'};
-function eventLabel(e){const i=e.main.info;if(e.main.type==='CPX')return 'CPX · '+(i.CPX_COMPONENTS||'').split(',').join(' ＋ ');if(e.main.type==='DELINS')return 'DELINS · DEL ＋ INS';return 'DUP · '+(i.DUP_TYPE||'')+(i.DUP_ORIENT?' · '+i.DUP_ORIENT:'');}
+function eventLabel(e){const i=e.main.info;if(e.main.type==='CPX')return 'CPX 类型 · '+(i.CPX_TYPE||'COMPLEX');if(e.main.type==='DELINS')return 'DELINS · DEL ＋ INS';return 'DUP · '+(i.DUP_TYPE||'')+(i.DUP_ORIENT?' · '+i.DUP_ORIENT:'');}
 function renderList(){const q=$('search').value.toLowerCase();const filtered=all.filter(e=>JSON.stringify([e.id,e.csv_class,e.main.chrom,e.main.info,e.components.map(c=>c.id)]).toLowerCase().includes(q));$('count').textContent=`显示 ${filtered.length} / ${all.length} 个 ${data.scope==='cpx'?'CPX':'CSV'}`;$('list').replaceChildren();if(!filtered.some(e=>e.id===current)){current=filtered[0]?.id;renderDetail();}filtered.forEach(e=>{const b=node('button',e.main.chrom+':'+e.main.pos+' · '+eventLabel(e)+'\n'+e.id,$('list'),e.id===current?'active':'');b.onclick=()=>{current=e.id;renderList();renderDetail();};});}
 function intervalPlot(parent,intervals){const rows=intervals.map(v=>{const m=/^([^_]+)_(.+):(\d+)-(\d+)$/.exec(v);return m?{kind:m[1],chr:m[2],a:Number(m[3]),b:Number(m[4])}:null;}).filter(Boolean);if(!rows.length)return;
  const s=canvas(parent,50+rows.length*58);shape(s,'text',{x:18,y:21},'CPX_INTERVALS · 1-based inclusive；此图不是 ALT 路径');
@@ -522,9 +539,21 @@ function renderDetail(){const root=$('detail');root.replaceChildren();const e=al
  if(e.warnings.length)node('p','导出提示：'+e.warnings.join(', '),card,'notice');
  const models=data.diagrams[e.id]||[];if(models.length)models.forEach((m,i)=>alleleDiagram(card,e,m,i));else alleleDiagram(card,e,{status:'partial',summaries:[],projections:[]},0);
  const evidence=node('details',undefined,root,'card evidence');node('summary','展开组件、参考坐标与连接证据',evidence);
- node('h3','框架与编辑区间',evidence);intervalPlot(evidence,(main.info.CPX_INTERVALS||'').split(',').filter(Boolean));
- node('h3','组件归属 · '+e.components.length+' 行',evidence);table(evidence,['组件 ID','类型','VCF POS–END','长度','编辑位置','原始分型'],e.components.map(c=>[c.id,c.type,c.chrom+':'+c.pos+'–'+c.end,c.info.SVLEN||'.',(contextNames[c.info.EDIT_CONTEXT]||c.info.EDIT_CONTEXT||'?')+(c.shared_parents.length?'（共享组件）':''),formats(c.samples)]));
- node('p','INV／DUP 框架可能只在父行表达；组件不一定逐项对应 CPX_COMPONENTS。新增拷贝内 DEL 不代表原位来源缺失。',evidence,'muted');
+ const info=main.info;
+ if(info.SOURCE_CHR && info.SOURCE_START!=null && info.SOURCE_END!=null){
+  node('h3','候选来源与目标',evidence);
+  const target=e.bkps.find(entry=>entry.startsWith('TARGET:0-'));
+  table(evidence,['来源 [start,end)','相对方向','原位拷贝状态','目标切点'],
+   [[info.SOURCE_CHR+':['+info.SOURCE_START+','+info.SOURCE_END+')',info.SOURCE_ORIENT||'—',
+     info.SOURCE_STATE||'—',target ? target.slice('TARGET:0-'.length) : '—']]);
+ }
+ if(info.CPX_INTERVALS){
+  node('h3','框架与编辑区间',evidence);
+  intervalPlot(evidence,info.CPX_INTERVALS.split(','));
+ }
+ node('h3','组件归属 · '+e.components.length+' 行',evidence);table(evidence,['组件 ID','类型','VCF POS–END','长度','编辑位置','来源片段编号','原始分型'],e.components.map(c=>[c.id,c.type,c.chrom+':'+c.pos+'–'+c.end,c.info.SVLEN||'.',(contextNames[c.info.EDIT_CONTEXT]||c.info.EDIT_CONTEXT||'?')+(c.shared_parents.length?'（共享组件）':''),c.info.SOURCE_SEGMENT_INDEX||'—',formats(c.samples)]));
+ node('p','CPX_TYPE 概括外层结构，CPX_COMPONENTS 列出完整组件类型（包括内部编辑和重复类型）。CPX_INTERVALS 保留带类型的参考／来源区间，不与类型清单逐项配对；插入位置、序列和归属见组件。来源片段编号按目标参考正向排列。新增拷贝内 DEL 不代表原位来源缺失。',evidence,'muted');
+ node('p','CPX_COMPONENTS: '+(main.info.CPX_COMPONENTS||'未提供'),evidence,'mono');
  if(e.structures.length)e.structures.forEach((s,i)=>structurePlot(evidence,s,i));else node('p','没有关联到 events.jsonl 结构证据，仅展示 VCF 区间与组件。',evidence,'notice');
  const end=node('details',undefined,root,'card evidence');node('summary','展开 VERIX 断点与汇总原始字段',end);node('p','每个复合事件一行，保留原始 SVTYPE；single 模式读取 BKPS。断点为 0-based interbase；不包含连接配对、方向或完整 ALT 序列等价判定。',end,'muted');node('pre','BKPS='+e.bkps.join(','),end);
  const d=node('details',undefined,end);node('summary','查看汇总原始字段与输入来源',d);node('pre',JSON.stringify({inputs:data.inputs,event:e},null,2),d);}

@@ -128,8 +128,7 @@ def _match_composite_sv(s1: SVCandidate, s2: SVCandidate) -> bool:
 
 def _core_cluster_logic(sv_list: List[SVCandidate], match_func: Callable) -> List[SVCandidate]:
     """
-    Generic linear clustering logic.
-    Assumes sv_list is already sorted by (chrom, pos).
+    Visit representatives in canonical candidate order within each active window.
     """
     if not sv_list:
         return []
@@ -146,16 +145,16 @@ def _core_cluster_logic(sv_list: List[SVCandidate], match_func: Callable) -> Lis
             else:
                 retained.append(cluster)
         active = retained
-        matching = [cluster for cluster in active if match_func(cluster[0], curr_sv)]
-        if matching:
-            min(matching, key=lambda c: candidate_key(c[0])).append(curr_sv)
+        matching = next((cluster for cluster in active if match_func(cluster[0], curr_sv)), None)
+        if matching is not None:
+            matching.append(curr_sv)
         else:
             active.append([curr_sv])
     for cluster in active:
         merged = _merge_candidates(cluster)
         if merged:
             results.append(merged)
-    return sorted(results, key=candidate_key)
+    return results
 
 def _merge_candidates(cluster: List[SVCandidate]) -> Optional[SVCandidate]:
     if not cluster:
@@ -218,6 +217,8 @@ def _merge_candidates(cluster: List[SVCandidate]) -> Optional[SVCandidate]:
     new_sv.genotype = gt
     new_sv.info['SUPPORT_H1'] = len(hap_names[0]) or int(has_h1)
     new_sv.info['SUPPORT_H2'] = len(hap_names[1]) or int(has_h2)
+    if rep.type=='BND' and any(sv.info.get('IMPRECISE') for sv in cluster):
+        new_sv.info.update(IMPRECISE=True,BOUNDARY_STATUS='INFERRED',BOUNDARY_METHOD='LOCAL_AQ_SOURCE_FLANKS')
     for key in ('ATOM_ID','CONTEXT_ID','PARENT_EVENT','REGION_ID','RELOCATION_ID'):
         values={part for sv in cluster for part in str(sv.info.get(key,'')).split(',') if part}
         if values:new_sv.info[key]=','.join(sorted(values))
@@ -233,7 +234,7 @@ def _merge_candidates(cluster: List[SVCandidate]) -> Optional[SVCandidate]:
         new_sv.info['EVENT'] = ','.join(sorted(merged_events))
     if merged_pvents:
         new_sv.info['PEVENT'] = ','.join(sorted(merged_pvents))
-    if rep.type == 'INS':
+    if rep.type in ('INS','CPX','DELINS'):
         source_fields=('TOPOLOGY','SOURCE_STATE','SOURCE_CHR','SOURCE_START','SOURCE_END','SOURCE_ORIENT','DUP_ORIENT','DUP_MODE')
         if any(sv.info.get('TOPOLOGY')=='DUP' or sv.info.get('SOURCE_STATE')=='REMOVED' for sv in cluster):
             proofs={tuple(sv.info.get(key) for key in source_fields) for sv in cluster}
@@ -241,8 +242,9 @@ def _merge_candidates(cluster: List[SVCandidate]) -> Optional[SVCandidate]:
                 # Identical inserted alleles do not imply identical retained
                 # sources on both haplotypes. Keep per-haplotype graph evidence.
                 for key in source_fields:new_sv.info.pop(key,None)
-                new_sv.info.pop('SUBTYPE',None);new_sv.info.pop('INS_ORIGIN',None)
+                new_sv.info.pop('SUBTYPE',None);new_sv.info.pop('INS_ORIGIN',None);new_sv.info.pop('SOURCE_SIMILARITY',None)
                 new_sv.info.update(SOURCE_STATE='UNKNOWN',SOURCE_ISSUE='HAPLOTYPE_SOURCE_NOT_CONSENSUS')
+    if rep.type == 'INS':
         longest_seq_sv = min(cluster, key=lambda x: (-len(x.info.get('SEQ', '')), candidate_key(x)))
         if longest_seq_sv.info.get('SEQ'):
             new_sv.info['SEQ'] = longest_seq_sv.info['SEQ']
@@ -271,22 +273,11 @@ def cluster_and_genotype(hap1_svs: List[SVCandidate], hap2_svs: List[SVCandidate
             clusterable_buckets['CPX'].append(sv)
         else:
             clusterable_buckets[sv.type].append(sv)
-    common_sort_key = candidate_key
-    for sv_type in ['DEL', 'DUP', 'INV']:
-        if (candidates := clusterable_buckets[sv_type]):
-            candidates.sort(key=common_sort_key)
-            final_results.extend(_core_cluster_logic(candidates, _match_span_sv))
-    if (ins_candidates := clusterable_buckets['INS']):
-        ins_candidates.sort(key=common_sort_key)
-        final_results.extend(_core_cluster_logic(ins_candidates, _match_ins_sv))
-    for sv_type in ['BND']:
-        if (bnd_tra_candidates := clusterable_buckets[sv_type]):
-            bnd_tra_candidates.sort(key=lambda x: (x.chrom, x.pos, x.info.get('CHR2', ''), x.info.get('POS2', 0)))
-            final_results.extend(_core_cluster_logic(bnd_tra_candidates, _match_bnd_tra_sv))
-    if clusterable_buckets.get('DELINS'):
-        final_results.extend(_core_cluster_logic(clusterable_buckets['DELINS'],_match_composite_sv))
-    if clusterable_buckets.get('CPX'):
-        final_results.extend(_core_cluster_logic(clusterable_buckets['CPX'],_match_composite_sv))
+    for sv_type, match in (('DEL', _match_span_sv), ('DUP', _match_span_sv),
+                          ('INV', _match_span_sv), ('INS', _match_ins_sv),
+                          ('BND', _match_bnd_tra_sv), ('DELINS', _match_composite_sv),
+                          ('CPX', _match_composite_sv)):
+        final_results.extend(_core_cluster_logic(clusterable_buckets[sv_type], match))
     if report:logger.info(f'Genotyping Summary: Input={len(raw_svs)}, Output={len(final_results)}')
     final_results.sort(key=candidate_key)
     return final_results
@@ -308,7 +299,7 @@ def cluster_structural_calls(hap1_svs,hap2_svs):
             if c.info.get('ROLE')!='COMPONENT':continue
             parents=','.join(sorted({aliases.get(p,p) for p in c.info['PARENT_EVENT'].split(',')}))
             c.info['PARENT_EVENT']=parents
-            groups[(parents,c.info.get('ALLELE_CONTEXT','REFERENCE'))][hap].append(c)
+            groups[(parents,c.info.get('ALLELE_CONTEXT','REFERENCE'),c.info.get('SOURCE_SEGMENT_INDEX',0))][hap].append(c)
     result=list(primary)
     for key,haps in sorted(groups.items()):result.extend(cluster_and_genotype(*haps,report=False))
     logger.info('Scoped component genotyping: groups=%d output=%d',len(groups),len(result)-len(primary))

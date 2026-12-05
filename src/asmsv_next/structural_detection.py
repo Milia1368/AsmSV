@@ -13,10 +13,10 @@ import time
 from types import SimpleNamespace
 
 from asmsv_next.config import SVConfig
-from asmsv_next.sequence_check import check_sequence,exact_filler,reverse_complement,shared_seed,exact_inverse_edit,common_prefix,exact_flank_model
+from asmsv_next.sequence_check import check_sequence,exact_filler,reverse_complement,shared_seed,exact_inverse_edit,common_prefix,exact_flank_model,single_indel_with_substitutions
 from asmsv_next.ssv import make_gap_caller
 from asmsv_next.structures import SVCandidate
-from asmsv_next.nomenclature import duplication_metadata,complex_metadata
+from asmsv_next.nomenclature import duplication_metadata,complex_metadata,complex_identity_type
 from asmsv_next.sequence_check import MAX_LINEAR_BASES
 
 
@@ -93,6 +93,7 @@ class Atom:
     parent: str = ''
     explained: bool = True
     source_query: object = None
+    inversion_junctions: tuple = ()
 
 
 @dataclass(slots=True)
@@ -106,23 +107,47 @@ class DetectionResult:
     projections: list = field(default_factory=list)
     regions: list = field(default_factory=list)
     region_seconds: float = 0.
+    effective_chain: object = None
+    overlap_audits: list = field(default_factory=list)
+    overlap_seconds: float = 0.
+    local_frames: list = field(default_factory=list)
+    open_inversion_audits: list = field(default_factory=list)
+    open_inversion_seconds: float = 0.
+    reference_backbone: object = None
 
 
 class Detector:
-    def __init__(self,chain,strand,backbone,read_name,sequence,reference=None,haplotype=''):
+    def __init__(self,chain,strand,backbone,read_name,sequence,reference=None,haplotype='',local_frames=(),cigar_evidence=None):
         self.chain=chain;self.strand=strand;self.backbone=sorted(backbone)
         self.name=read_name;self.sequence=sequence;self.reference=reference;self.haplotype=haplotype
         self.kernel=make_gap_caller(read_name,sequence)
         self.cache={};self.atoms={};self.gap_cache={}
         self.parents=[];self.contexts=[];self.events=[];self.cigar_seconds=0.
         self.projections=[]
+        self.alternatives=()
+        self.path_evidence={}
+        self.check_source_paths=True
+        self.local_frames=list(local_frames)
+        self.local_anchor_pairs={(f['left_anchor'],f['right_anchor']) for f in self.local_frames}
+        self.cigar_evidence=cigar_evidence
+        self.reference_backbone=set(self.backbone)
+        for frame in self.local_frames:
+            left,right=frame['left_anchor'],frame['right_anchor']
+            self.reference_backbone.difference_update(range(left+1,right))
+            self.reference_backbone.update((left,right))
         self.block_contexts=defaultdict(list)
         self.k=SVConfig.CALLER_PRESET.aq.min_anchor
-        self.source_index=defaultdict(list)
-        for i in self.backbone:
-            b=chain[i]
-            for q0,q1,r0,r1 in mapped_parts(b):self.source_index[b.ref_name].append((r0,r1,q0,q1,i))
+        # Most failed boundary probes never ask about source retention.
+        # Build this potentially large full-backbone index only on first use.
+        self.source_index=None
         self.source_starts={};self.source_max_ends={}
+
+    def ensure_source_index(self):
+        if self.source_index is not None:return
+        self.source_index=defaultdict(list)
+        for i in sorted(self.reference_backbone):
+            b=self.chain[i]
+            for q0,q1,r0,r1 in mapped_parts(b):self.source_index[b.ref_name].append((r0,r1,q0,q1,i))
         for chrom,parts in self.source_index.items():
             parts.sort();self.source_starts[chrom]=[p[0] for p in parts]
             maximum=0;ends=[]
@@ -144,6 +169,8 @@ class Detector:
             frame=kind,issues=[],separators=[],atom_ids=[],resolution='PARTIAL',
             decomposition='UNDETERMINED',evidence_scope='SELECTED_PATH',
             alt_assessment='NOT_AVAILABLE',region_annotations=[])
+        if (left,right) in self.local_anchor_pairs:
+            context['anchor_selection']='LOCAL_INVERSION'
         if left is None:context['issues'].append('OPEN_LEFT')
         if right is None:context['issues'].append('OPEN_RIGHT')
         if scope is not None:context['scope_atom_id']=scope
@@ -168,8 +195,15 @@ class Detector:
     def scan_once(self,index):
         if index in self.cache:return self.cache[index]
         b=self.chain[index];start=time.perf_counter();ids=[]
-        for raw in b.parse_intra_alignment_sv(self.sequence,SVConfig.MIN_SV_SIZE,SVConfig.MERGE_INDEL_TOL,with_provenance=True):
-            p=raw['evidence']['parts'];q=(min(x[1] for x in p),max(x[2] for x in p))
+        evidence=self.cigar_evidence.get(b) if self.cigar_evidence is not None else None
+        if evidence is None:
+            evidence=b.parse_intra_alignment_sv(self.sequence,SVConfig.MIN_SV_SIZE,SVConfig.MERGE_INDEL_TOL,with_provenance=True)
+            if self.cigar_evidence is not None and b in self.cigar_evidence:
+                self.cigar_evidence[b]=evidence
+        for raw in evidence:
+            # Raw parsing results can be reused, while each detector owns its
+            # mutable atoms, component assignments and evidence-part lists.
+            p=[list(part) for part in raw['evidence']['parts']];q=(min(x[1] for x in p),max(x[2] for x in p))
             c=SVCandidate(raw['type'],raw['chr'],raw['pos'],raw['len'],raw['read'],raw['info'])
             c.q_start,c.q_end=q
             a=self.atom(c,q,[[x[3],x[4]] for x in p],p,index)
@@ -197,6 +231,10 @@ class Detector:
             overlap=max(0,bounds[ia][1]-bounds[ib][0])
             if overlap:
                 start,end=bounds[ib][0],bounds[ia][1]
+                proposed=next((c for c in context.get('source_overlap_cuts',()) if c['left_index']==ia and c['right_index']==ib),None)
+                if proposed and not proposed['imprecise']:
+                    bounds[ia][1]=bounds[ib][0]=proposed['cut']
+                    continue
                 if not self.exact_overlap(a,b,start,end):
                     context['issues'].append('QUERY_OWNERSHIP_CONFLICT');continue
                 bounds[ib][0]=end
@@ -206,6 +244,7 @@ class Detector:
 
     def retained(self,chrom,start,end,exclude,extra=()):
         if end<=start:return False
+        self.ensure_source_index()
         parts=self.source_index.get(chrom,[]);limit=bisect_left(self.source_starts.get(chrom,[]),end)
         begin=bisect_right(self.source_max_ends.get(chrom,[]),start,0,limit)
         ranges=[]
@@ -261,9 +300,9 @@ class Detector:
         f=self.sequence[q0:q1].upper()
         r=self.refseq(chrom,*sorted((r0,r1)),strand)
         if r is None:return None,False
-        if any(c not in 'ACGT' for c in f):
+        if f.strip('ACGT'):
             context['issues'].append('ASSEMBLY_GAP');return None,True
-        if any(c not in 'ACGT' for c in r):
+        if r.strip('ACGT'):
             context['issues'].append('REFERENCE_GAP');return None,True
         model=exact_flank_model(f,r,k=self.k)
         if model is None:return None,False
@@ -316,6 +355,13 @@ class Detector:
         result=check_sequence(f,r,k=self.k,max_bases=SVConfig.SEED_MAX_BASES,
             max_blocks=SVConfig.SEED_MAX_BLOCKS,min_gap=SVConfig.GAP_TOLERANCE,
             max_ref_gap=SVConfig.MIN_TRA_SIZE,realign=SVConfig.REPLACEMENT_REALIGN,preset=SVConfig.CALLER_PRESET)
+        if (SVConfig.REPEAT_INDEL_RESCUE and context['frame']=='BACKBONE_GAP' and not context.get('atom_ids')
+                and context.get('left_backbone') is not None and context.get('right_backbone') is not None
+                and result.issues==['SEED_SHARED_BUT_UNRESOLVED'] and not result.changes
+                and min(len(f),len(r))>=100 and len(f)+len(r)<=min(20000,SVConfig.SEED_MAX_BASES)
+                and abs(len(f)-len(r))>=max(50,SVConfig.MIN_SV_SIZE)):
+            recovered=single_indel_with_substitutions(f,r)
+            if recovered is not None:result=recovered
         if context['frame']=='BACKBONE_GAP' and not result.issues and not result.homologies and len(result.changes)==1 and result.changes[0]['type']=='DELINS':
             recovered=self.padded_separator(q0,q1,chrom,u0,u1,sigma,context)
             if recovered is not None:return recovered,True
@@ -343,8 +389,48 @@ class Detector:
             if kind=='INV' and length<SVConfig.min_inv_size():continue
             c=SVCandidate(kind,chrom,rs,length,self.name,info,end=re)
             c.q_start,c.q_end=qs,qe
-            atoms.append(self.atom(c,(qs,qe),[[rs,re]],[[kind,qs,qe,rs,re,strand]],context=context))
+            atom = self.atom(c,(qs,qe),[[rs,re]],[[kind,qs,qe,rs,re,strand]],context=context)
+            if kind == 'INV':
+                atom.inversion_junctions = self.sequence_inversion_junctions(atom, strand, context)
+            atoms.append(atom)
         return atoms,not result.issues
+
+    def sequence_inversion_junctions(self, atom, strand, context):
+        """Project each junction for which the inverted allele and its flank are observed."""
+        qs, qe = atom.query
+        chrom = atom.candidate.chrom
+        start, end = atom.reference_parts[0]
+        k = self.k
+        core = self.sequence[qs:qe].upper()
+        ref = self.refseq(chrom, start, end, strand)
+        if (ref is None or len(core) < k or core.strip('ACGT') or core == ref
+                or core != reverse_complement(ref)):
+            return ()
+        # Query traversal is reversed on a minus-strand target. At the reference
+        # left boundary the novel join is R/R; at the right boundary it is L/L.
+        edges = []
+        for entering, q in ((True, qs), (False, qe)):
+            genomic_left = entering == (strand == '+')
+            side = 'R' if genomic_left else 'L'
+            lo, hi = (start-k, start) if genomic_left else (end, end+k)
+            a, b = (q-k, q) if entering else (q, q+k)
+            if a < 0 or b > len(self.sequence) or lo < 0:
+                continue
+            flank = self.sequence[a:b].upper()
+            if flank.strip('ACGT') or flank != self.refseq(chrom, lo, hi, strand):
+                continue
+            # If reference continuation explains the same k bases at this end,
+            # the local window does not distinguish the proposed junction.
+            tip = slice(None, k) if entering else slice(-k, None)
+            if core[tip] == ref[tip]:
+                continue
+            first, second = (start, end) if strand == '+' else (end, start)
+            edge = junction(self.haplotype, self.name, context['context_id'],
+                dict(chrom=chrom, position=first, side=side),
+                dict(chrom=chrom, position=second, side=side), [q, q], atom.atom_id)
+            edge.update(evidence='EXACT_INVERSION_SEQUENCE', context_id=context['context_id'])
+            edges.append(edge)
+        return tuple(edges)
 
     def recover_inverse(self,f,r,q0,chrom,u0,sigma,context):
         model=exact_inverse_edit(f,r,k=self.k,min_edit=SVConfig.MIN_SV_SIZE,
@@ -533,9 +619,13 @@ class Detector:
         metadata=dict(SOURCE='STRUCTURE',RESOLUTION='RESOLVED',DECOMPOSITION='COUPLED' if kind=='CPX' else 'SINGLE',
             CONTEXT_ID=context['context_id'],ROLE='EVENT',EVIDENCE_SCOPE='SELECTED_PATH',ALT_ASSESSMENT='NOT_AVAILABLE')
         metadata.update(info or {})
+        if context.get('anchor_selection'):
+            metadata['ANCHOR_SELECTION']=context['anchor_selection']
         frame=metadata.get('FRAME');sources=[list(s) for s in context.get('source_intervals',[])]
         if frame in ('INV','DUP'):
             for source in sources:source[3]='-' if frame=='INV' or metadata.get('DUP_ORIENT')=='INVERTED' else '+'
+        elif frame in ('INTERCHROMOSOMAL_INSERTION', 'TEMPLATED_INSERTION'):
+            for source in sources:source[3]='-' if metadata.get('SOURCE_ORIENT')=='INVERTED' else '+'
         elif frame=='MULTISOURCE' and context.get('target_strand')=='-':
             sources=[s[:3]+['-' if s[3]=='+' else '+'] for s in reversed(sources)]
             for key in ('CPX_COMPONENTS','CPX_INTERVALS','SOURCE_STATES'):
@@ -544,13 +634,27 @@ class Detector:
         metadata['SOURCE_SIGNATURE']='|'.join(':'.join(map(str,s)) for s in sources)
         if kind=='CPX':
             metadata.pop('CSV_TYPE',None);metadata.pop('SUBTYPE',None)
-            if metadata.get('FRAME')=='MULTISOURCE':
+            if frame in ('INTERCHROMOSOMAL_INSERTION', 'TEMPLATED_INSERTION'):
+                edits=[op for a in children for op in (('DEL','INS') if a.candidate.type=='DELINS' else (a.candidate.type,))]
+                metadata.update(CPX_TYPE=frame,CPX_COMPONENTS=','.join(['INS']+edits))
+            elif frame=='MULTISOURCE':
                 metadata.setdefault('CPX_TYPE','COMPLEX')
+                # Source segments were oriented above. A target loss is a
+                # separate reference edit, independent of source order.
+                for atom in children:
+                    c = atom.candidate
+                    metadata['CPX_COMPONENTS'] += ',DEL,INS' if c.type=='DELINS' else ',' + c.type
+                    if c.end>c.pos:
+                        kind_on_reference = 'DEL' if c.type=='DELINS' else c.type
+                        metadata['CPX_INTERVALS'] += f',{kind_on_reference}_{c.chrom}:{c.pos+1}-{c.end}'
             else:metadata.update(complex_metadata(frame,sources,children))
         metadata['STRUCTURE_KEY']=identifier('STRUCT',sources,
             [metadata.get('TARGET_CHR'),metadata.get('TARGET_POS'),metadata.get('DUP_ORIENT'),metadata.get('DUP_MODE')],
-            sorted((a.candidate.type,a.candidate.chrom,a.candidate.pos,a.candidate.end,a.candidate.sv_len,self.insertion_signature(a)) for a in children))
-        event_id=identifier('EVENT',self.haplotype,self.name,context['context_id'],kind,start,end,metadata.get('CPX_TYPE'),metadata.get('CPX_COMPONENTS'))
+            sorted((a.candidate.type,a.candidate.chrom,a.candidate.pos,a.candidate.end,a.candidate.sv_len,self.insertion_signature(a))
+                   + ((a.candidate.info['SOURCE_SEGMENT_INDEX'],) if 'SOURCE_SEGMENT_INDEX' in a.candidate.info else ())
+                   for a in children))
+        identity_type=complex_identity_type(frame,sources,children) if kind=='CPX' else metadata.get('CPX_TYPE')
+        event_id=identifier('EVENT',self.haplotype,self.name,context['context_id'],kind,start,end,identity_type,metadata.get('CPX_COMPONENTS'))
         metadata['EVENT']=event_id
         size=end-start if kind=='INV' else abs(int(metadata.get('NET_LEN',end-start)))
         parent=SVCandidate(kind,chrom,start,size,self.name,metadata,end=end)
@@ -565,11 +669,17 @@ class Detector:
         connections=context.setdefault('junctions',[])
         for atom in children:
             for part in atom.parts:
-                if part[0] not in (1,2):continue
-                op,qs,qe,rs,re=part
+                if part[0] in (1,2):
+                    op,qs,qe,rs,re=part
+                elif atom.candidate.info.get('SOURCE') == 'SOURCE_GAP' and part[0] in ('INS','DEL'):
+                    op = 1 if part[0] == 'INS' else 2
+                    qs,qe,rs,re=part[1:5]
+                else:
+                    continue
                 left=dict(chrom=atom.candidate.chrom,position=rs,side='R')
                 right=dict(chrom=atom.candidate.chrom,position=re,side='L')
                 edge=junction(self.haplotype,self.name,context['context_id'],left,right,[qs,qe],atom.atom_id if op==1 else None)
+                edge['local_allele']=True
                 if all(x['junction_id']!=edge['junction_id'] for x in connections):connections.append(edge)
         self.parents.append(parent)
         context.update(resolution='RESOLVED',decomposition=metadata['DECOMPOSITION'],event_id=event_id)
@@ -774,9 +884,17 @@ class Detector:
                         else:self.branch(x,y,list(range(x+1,y)))
                     return
         context=self.context(left,right,members,'BRANCH')
+        indices=([left] if left is not None else [])+members+([right] if right is not None else [])
+        foreign=len({self.chain[i].ref_name for i in indices})>1
+        if self.check_source_paths and (foreign or left is None or right is None):
+            from asmsv_next.unresolved_regions import _path_evidence
+            occurrences,edges,breaks=_path_evidence(self,context)
+            self.path_evidence[context['context_id']]=(occurrences,edges,breaks)
+            context['checked_source_edges']=True
+            context['junctions']=list(edges)
         if left is None or right is None:
             context['frame']='OPEN'
-            self.open_junction(context,left,right,members);return
+            return
         a,b=self.chain[left],self.chain[right];sigma=1 if a.strand=='+' else -1
         context['target_strand']=a.strand
         bounds=self.normalized_members(left,right,members,context)
@@ -807,22 +925,31 @@ class Detector:
         # Geometry defines the frame before the sole original CIGAR SV scan.
         context['frame']='INV' if inv_candidate else 'SOURCE_PATH'
         for i in [left]+members+[right]:self.scan_once(i)
-        for i,j in (zip(members,members[1:]) if inv_candidate else []):
-            x,y=self.chain[i],self.chain[j]
-            if x.ref_name==y.ref_name and x.strand==y.strand:
-                direction=1 if x.strand=='+' else -1
-                atoms,ok=self.sequence_gap(bounds[i][1],bounds[j][0],x.ref_name,
-                    direction*map_port(x,bounds[i][1]),direction*map_port(y,bounds[j][0]),direction,context)
-                internal.extend(atoms);complete=complete and ok
+        from asmsv_next.source_groups import group_source_blocks
+        from asmsv_next.source_path import copy_gap_component, resolve, resolve_two_source_target
+        runs, bridges, gap_edits, source_issue = group_source_blocks(self, descriptions, context)
         if inv_candidate:
             context['frame']='INV'
             # All inverted source steps must move in the same reverse target order.
             if any(sigma*map_port(self.chain[i],bounds[i][1])<sigma*map_port(self.chain[j],bounds[j][0])-self.k for i,j in zip(members,members[1:])):
                 context['issues'].append('SOURCE_ORDER_CONFLICT');return
+            if source_issue:
+                context['issues'].append(source_issue)
+                complete=False
+            # Keep the existing INV handling of small overlaps and extended
+            # intervals outside the bounded source grouping window.
+            for prev,nxt in zip(runs,runs[1:]):
+                x,y=prev['source'],nxt['source']
+                step=1 if x[3]=='+' else -1
+                u=x[2] if step==1 else -x[1]
+                v=y[1] if step==1 else -y[2]
+                atoms,ok=self.sequence_gap(prev['query'][1],nxt['query'][0],x[0],u,v,step,context)
+                internal.extend(atoms)
+                complete=complete and ok
             ls,le=sorted((sigma*slo,sigma*shi))
             self.inversion_boundary_check((q0,bounds[members[0]][0]),(bounds[members[-1]][1],q1),
                 a.ref_name,(target0,slo),(shi,target1),sigma,context)
-            if not internal and context['issues']==['INVERSION_BOUNDARY_SOURCE_UNRESOLVED']:
+            if not internal and not gap_edits and context['issues']==['INVERSION_BOUNDARY_SOURCE_UNRESOLVED']:
                 f=self.sequence[q0:q1].upper();r=self.refseq(a.ref_name,*sorted((sigma*target0,sigma*target1)),a.strand)
                 if r is not None and self.recover_inverse(f,r,q0,a.ref_name,target0,sigma,context):return
             left_atoms,lc,lsep=self.residual(q0,bounds[members[0]][0],a.ref_name,target0,slo,sigma,'left',context)
@@ -841,31 +968,59 @@ class Detector:
                     c=SVCandidate('INV',a.ref_name,ls,le-ls,self.name,dict(SOURCE='STRUCTURE',CONTEXT_ID=context['context_id'],RESOLUTION='PARTIAL'),filter_str='PARTIAL')
                     self.atom(c,(bounds[members[0]][0],bounds[members[-1]][1]),[[ls,le]],[['INV',ls,le]],context=context)
                 return
+            children.extend(copy_gap_component(self, edit, context) for edit in gap_edits)
             p0=slo if lsep or not left_atoms else target0;p1=shi if rsep or not right_atoms else target1
             start,end=sorted((sigma*p0,sigma*p1));ins,deleted=self.edit_lengths(children)
             kind='CPX' if children else 'INV'
             extra=dict(FRAME='INV',INS_LEN=ins,DEL_LEN=deleted,INV_SPAN=le-ls,NET_LEN=ins-deleted if children else 0)
-            self.frame_junctions(context,descriptions,a.ref_name,sigma*p0,sigma*p1,a.strand)
+            self.frame_junctions(context,runs if bridges else descriptions,a.ref_name,sigma*p0,sigma*p1,a.strand)
             event_query=(min([bounds[members[0]][0]]+[x.query[0] for x in children]),
                          max([bounds[members[-1]][1]]+[x.query[1] for x in children]))
             self.make_parent(kind,a.ref_name,start,end,event_query,context,children,extra)
             if lsep or rsep:context['decomposition']='SEPARABLE'
             return
+        if source_issue:
+            context['issues'].append(source_issue)
+            return
+        one_local_source = same_target and len({s[3] for s in sources}) == 1
+        if self.check_source_paths and foreign and len({(s[0],s[3]) for s in sources})==1 and sources[0][0]!=a.ref_name:
+            if len(runs)!=1:
+                context['issues'].append('SOURCE_GAP_ORDER_OR_BUDGET')
+                return
+            outer=[e for e in edges if e['left']['chrom']!=e['right']['chrom']]
+            resolve(self,context,descriptions,bounds,members,left,right,outer,source_edits=gap_edits)
+            return
+        outer_left = descriptions[0]['query'][0] - q0
+        outer_right = q1 - descriptions[-1]['query'][1]
+        if (self.check_source_paths and len(runs)==2 and target1>=target0
+                and (max(target1-target0, outer_left, outer_right)>=SVConfig.MIN_SV_SIZE
+                     or gap_edits or any(self.cache[i] for i in members))
+                and (runs[0]['source'][0],runs[0]['source'][3]) != (runs[1]['source'][0],runs[1]['source'][3])):
+            resolve_two_source_target(self, context, runs, descriptions, bounds, left, right, target0, target1, gap_edits)
+            return
+        if self.check_source_paths and foreign:
+            continuous = {tuple(gap['query']) for gap in bridges}
+            if any(edge['reason'] != 'TWO_SIDED_RESIDUAL' or tuple(edge['query']) not in continuous
+                   for edge in breaks):
+                context['issues'].append('SOURCE_BOUNDARY_UNRESOLVED');return
+        # A forward target interval can contain bases retained alongside an
+        # incoming copy, even when the original target alignments stop early.
+        # Overlapping target ports and multiple source runs need other models.
+        if self.check_source_paths and one_local_source and len(runs)==1 and target1>=target0 and (shi<=target0 or slo>=target1):
+            check_target = target1>target0 or max(outer_left,outer_right)>=SVConfig.MIN_SV_SIZE
+            if not check_target and (gap_edits or any(self.cache[i] for i in members)):
+                run=runs[0]
+                check_target = not self.retained(*run['source'][:3],run['query'])
+            if check_target:
+                resolve(self,context,descriptions,bounds,members,left,right,None,source_edits=gap_edits)
+                return
         # Source insertions: a closed target with no SV-sized target deletion.
         if abs(target1-target0)>=SVConfig.MIN_SV_SIZE:
             context['issues'].append('TARGET_REPLACEMENT_WITH_SOURCE_PATH');return
         if bounds[members[0]][0]-q0>=SVConfig.MIN_SV_SIZE or q1-bounds[members[-1]][1]>=SVConfig.MIN_SV_SIZE:
             context['issues'].append('INSERTION_FILLER_UNEXPLAINED');return
-        runs=[]
-        for d in descriptions:
-            if runs:
-                prev=runs[-1];s=d['source'];p=prev['source']
-                direction=1 if s[3]=='+' else -1
-                rg=direction*((s[1] if direction==1 else s[2])-(p[2] if direction==1 else p[1]))
-                qg=d['query'][0]-prev['query'][1]
-                if s[0]==p[0] and s[3]==p[3] and 0<=rg<SVConfig.MIN_SV_SIZE and 0<=qg<SVConfig.MIN_SV_SIZE:
-                    prev['query'][1]=d['query'][1];p[1],p[2]=min(p[1],s[1]),max(p[2],s[2]);continue
-            runs.append(dict(query=list(d['query']),source=list(d['source'])))
+        # Only the outside ports of a reconstructed source connect it to the target.
+        junction_segments = runs if bridges else descriptions
         context['source_intervals']=[d['source'] for d in runs]
         children=list(internal)
         for i in members:children.extend(self.atoms[k] for k in self.cache[i])
@@ -875,6 +1030,10 @@ class Detector:
             retained=self.retained(chrom,s,t,qspan)
             state='RETAINED' if retained else 'UNKNOWN'
             context['frame']='DUP' if retained else 'TEMPLATED_INSERTION'
+            if gap_edits:
+                if not retained or not complete or not self.safe_children(children, context):
+                    context['issues'].append('DUP_EDIT_UNRESOLVED');return
+                children.extend(copy_gap_component(self, edit, context) for edit in gap_edits)
             if children and (not retained or not self.safe_children(children,context) or not complete):
                 context['issues'].append('DUP_EDIT_UNRESOLVED');return
             direct='DIRECT' if orientation==a.strand else 'INVERTED'
@@ -887,11 +1046,11 @@ class Detector:
             if children:
                 ins,deleted=self.edit_lengths(children)
                 info.update(DUP_TEMPLATE_LEN=t-s,DUP_SEQUENCE_LEN=qspan[1]-qspan[0],INS_LEN=ins,DEL_LEN=deleted,NET_LEN=q1-q0)
-                self.frame_junctions(context,descriptions,a.ref_name,sigma*target0,sigma*target1,a.strand)
+                self.frame_junctions(context,junction_segments,a.ref_name,sigma*target0,sigma*target1,a.strand)
                 parent=self.make_parent('CPX',a.ref_name,min(sigma*target0,sigma*target1),max(sigma*target0,sigma*target1),qspan,context,children,info)
                 if parent:self.insertion_projection(parent,a.ref_name,target,(q0,q1),context,a.strand)
             elif retained:
-                self.frame_junctions(context,descriptions,a.ref_name,sigma*target0,sigma*target1,a.strand)
+                self.frame_junctions(context,junction_segments,a.ref_name,sigma*target0,sigma*target1,a.strand)
                 info.update(NET_LEN=q1-q0,DUP_TEMPLATE_LEN=t-s,DUP_SEQUENCE_LEN=qspan[1]-qspan[0])
                 parent=self.make_parent('DUP',chrom,s,t,qspan,context,info=info)
                 if parent:self.insertion_projection(parent,a.ref_name,target,(q0,q1),context,a.strand)
@@ -902,7 +1061,7 @@ class Detector:
                     atom.candidate.info.update(info,INS_ORIGIN='TEMPLATED',RESOLUTION='RESOLVED',TEMPLATE_COUNT=1)
                     context.update(resolution='RESOLVED',decomposition='SINGLE')
                     if complete and filler==0 and target0==target1:
-                        self.frame_junctions(context,descriptions,a.ref_name,sigma*target0,sigma*target1,a.strand)
+                        self.frame_junctions(context,junction_segments,a.ref_name,sigma*target0,sigma*target1,a.strand)
                         context['source_join_atoms']=[atom.atom_id]
                 else:context['issues'].append('INSERTION_KERNEL_NOT_ACCEPTED')
         elif len(runs)==2 and not children and complete:
@@ -910,54 +1069,46 @@ class Detector:
                 context['issues'].append('SOURCE_GROUPING_AMBIGUOUS');return
             if runs[1]['query'][0]-runs[0]['query'][1]>=SVConfig.MIN_SV_SIZE:
                 context['issues'].append('INTERNAL_FILLER_UNEXPLAINED');return
-            context['frame']='MULTISOURCE'
-            self.frame_junctions(context,descriptions,a.ref_name,sigma*target0,sigma*target1,a.strand)
-            signature='|'.join(':'.join(map(str,x['source'])) for x in runs)
-            states=['RETAINED' if self.retained(*x['source'][:3],x['query']) else 'UNKNOWN' for x in runs]
-            context['source_states']=states
-            kinds=['DUP' if state=='RETAINED' else 'INS' for state in states]
-            self.make_parent('CPX',a.ref_name,min(sigma*target0,sigma*target1),max(sigma*target0,sigma*target1),(q0,q1),context,
-                info=dict(CPX_TYPE='COMPLEX',CPX_COMPONENTS=','.join(kinds),FRAME='MULTISOURCE',INS_ORIGIN='TEMPLATED',
-                    TEMPLATE_COUNT=2,SOURCE_STATES=','.join(states),CPX_INTERVALS=','.join(
-                        f'{kind}_{x["source"][0]}:{x["source"][1]+1}-{x["source"][2]}' for kind,x in zip(kinds,runs)),
-                    INS_LEN=q1-q0,DEL_LEN=0,NET_LEN=q1-q0,SOURCE_SIGNATURE=signature))
+            self.frame_junctions(context,junction_segments,a.ref_name,sigma*target0,sigma*target1,a.strand)
+            self.make_multisource(context, runs, a.ref_name, *sorted((sigma*target0,sigma*target1)), (q0,q1), [])
         else:context['issues'].append('UNSUPPORTED_SOURCE_PATH')
 
+    def make_multisource(self, context, runs, chrom, start, end, qspan, children, target_loss=0):
+        context['frame']='MULTISOURCE'
+        context['source_intervals']=[d['source'] for d in runs]
+        signature='|'.join(':'.join(map(str,x['source'])) for x in runs)
+        states=['RETAINED' if self.retained(*x['source'][:3],x['query']) else 'UNKNOWN' for x in runs]
+        context['source_states']=states
+        kinds=['DUP' if state=='RETAINED' else 'INS' for state in states]
+        return self.make_parent('CPX',chrom,start,end,qspan,context,children,
+            info=dict(CPX_TYPE='COMPLEX',CPX_COMPONENTS=','.join(kinds),FRAME='MULTISOURCE',INS_ORIGIN='TEMPLATED',
+                TEMPLATE_COUNT=2,SOURCE_STATES=','.join(states),CPX_INTERVALS=','.join(
+                    f'{kind}_{x["source"][0]}:{x["source"][1]+1}-{x["source"][2]}' for kind,x in zip(kinds,runs)),
+                INS_LEN=qspan[1]-qspan[0],DEL_LEN=target_loss,NET_LEN=qspan[1]-qspan[0]-target_loss,SOURCE_SIGNATURE=signature))
+
     def frame_junctions(self,context,segments,chrom,left,right,strand):
+        if context.get('checked_source_edges'):
+            context['junctions']=[e for e in self.path_evidence[context['context_id']][1] if e.get('noncollinear')]
+            return
+        context['junctions'] = self.template_junctions(context, segments, chrom, left, right, strand,
+                                                       context.get('target_query_span'))
+
+    def template_junctions(self,context,segments,chrom,left,right,strand,query_span):
+        """Build physical ports in contig order after assigning the flanks."""
         ports=[dict(chrom=chrom,position=left,side='R' if strand=='+' else 'L')]
-        pairs=[];last_query=context.get('target_query_span',[segments[0]['query'][0],segments[-1]['query'][1]])[0]
+        pairs=[];last_query=query_span[0] if query_span else segments[0]['query'][0]
         for segment in segments:
             c,s,t,orientation=segment['source']
             pairs.append((ports[-1],dict(chrom=c,position=s if orientation=='+' else t,side='L' if orientation=='+' else 'R'),[last_query,segment['query'][0]]))
             ports.append(dict(chrom=c,position=t if orientation=='+' else s,side='R' if orientation=='+' else 'L'))
             last_query=segment['query'][1]
-        pairs.append((ports[-1],dict(chrom=chrom,position=right,side='L' if strand=='+' else 'R'),[last_query,context.get('target_query_span',[last_query,last_query])[1]]))
-        context['junctions']=[junction(self.haplotype,self.name,context['context_id'],a,b,q) for a,b,q in pairs
+        pairs.append((ports[-1],dict(chrom=chrom,position=right,side='L' if strand=='+' else 'R'),[last_query,query_span[1] if query_span else last_query]))
+        return [junction(self.haplotype,self.name,context['context_id'],a,b,q) for a,b,q in pairs
             if not (a['chrom']==b['chrom'] and a['position']==b['position'] and a['side']!=b['side'])]
-
-    def open_junction(self,context,left,right,members):
-        if not members or (left is None and right is None):return
-        i,j=(members[-1],right) if left is None else (left,members[0])
-        a,b=self.chain[i],self.chain[j]
-        if b.qs<a.qe and not self.exact_overlap(a,b,b.qs,a.qe):
-            context['issues'].append('QUERY_OWNERSHIP_CONFLICT');return
-        p=dict(chrom=a.ref_name,position=exit_port(a),side='R' if a.strand=='+' else 'L')
-        q=dict(chrom=b.ref_name,position=entry(b),side='L' if b.strand=='+' else 'R')
-        context['junctions']=[junction(self.haplotype,self.name,context['context_id'],p,q,[a.qe,b.qs])]
-        edge=context['junctions'][0]
-        for suffix,local,remote,mate in [('a',p,q,'b'),('b',q,p,'a')]:
-            position=local['position']+(1 if local['side']=='L' else 0)
-            pos2=remote['position']+(1 if remote['side']=='L' else 0)
-            strands=('+' if local['side']=='R' else '-')+('+' if remote['side']=='L' else '-')
-            c=SVCandidate('BND',local['chrom'],max(1,position),0,self.name,
-                dict(SOURCE='STRUCTURE',ROLE='JUNCTION',RESOLUTION='PARTIAL',CONTEXT_ID=context['context_id'],
-                    CHR2=remote['chrom'],POS2=max(1,pos2),STRANDS=strands,JUNCTION_ID=edge['junction_id']),filter_str='PARTIAL')
-            c.id=edge['junction_id']+'.'+suffix;c.mateid=edge['junction_id']+'.'+mate
-            self.parents.append(c)
 
     def annotate_copy(self,atom):
         c=atom.candidate
-        if c.type!='INS' or c.info.get('TOPOLOGY') or self.reference is None:return
+        if c.type!='INS' or atom.parent or c.info.get('INS_ORIGIN')=='TEMPLATED' or c.info.get('TOPOLOGY') or self.reference is None:return
         mode=SVConfig.COPY_SOURCE_SEARCH
         c.info.setdefault('SOURCE_STATE','UNKNOWN');c.info.setdefault('SOURCE_SEARCH_SCOPE',mode.upper())
         c.info.setdefault('INS_ORIGIN','UNKNOWN')
@@ -1068,14 +1219,10 @@ class Detector:
         self.make_parent('DUP',source,s,t,source_query,context,info=info,basis=atom,basis_reference=True)
 
     def run(self):
-        if not self.backbone:
-            if self.chain:self.branch(None,None,list(range(len(self.chain))))
-        else:
-            if self.backbone[0]>0:self.branch(None,self.backbone[0],list(range(self.backbone[0])))
-            for left,right in zip(self.backbone,self.backbone[1:]):
-                if right==left+1:self.ordinary(left,right)
-                else:self.branch(left,right,list(range(left+1,right)))
-            if self.backbone[-1]<len(self.chain)-1:self.branch(self.backbone[-1],None,list(range(self.backbone[-1]+1,len(self.chain))))
+        from asmsv_next.open_inversion import detection_tasks
+        for left,right,members in detection_tasks(len(self.chain),self.backbone,self.local_frames):
+            if left is not None and right==left+1:self.ordinary(left,right)
+            else:self.branch(left,right,members)
         for i in range(len(self.chain)):self.scan_once(i)
         for atom in self.atoms.values():
             self.annotate_copy(atom)
@@ -1088,12 +1235,16 @@ class Detector:
             if context['resolution']!='RESOLVED':
                 context['resolution']='PARTIAL' if any(context.get(k) for k in ('atom_ids','segments','junctions')) else 'UNRESOLVED'
         for atom in self.atoms.values():
-            if not atom.parent:
+            if not atom.parent and atom.candidate.info.get('ALLELE_CONTEXT')!='INCOMING_SEGMENT':
                 self.events.append(dict(event_id=atom.atom_id,svtype=atom.candidate.type,context_ids=sorted(atom.contexts),
                     query_name=self.name,haplotype=self.haplotype,reference_span=[atom.candidate.chrom,atom.candidate.pos,atom.candidate.end],
                     query_span=list(atom.query),components=[],basis_atom=atom.atom_id,
+                    **({'junctions':atom.inversion_junctions} if atom.inversion_junctions else {}),
                     info={k:v for k,v in atom.candidate.info.items() if k!='SEQ'}))
-        calls=[atom.candidate for atom in self.atoms.values()]+self.parents
+        if getattr(self,'overlap_audits',None):
+            from asmsv_next.overlap_resolution import annotate_candidates
+            annotate_candidates(self)
+        calls=[atom.candidate for atom in self.atoms.values() if atom.parent or atom.candidate.info.get('ALLELE_CONTEXT')!='INCOMING_SEGMENT']+self.parents
         from asmsv_next.unresolved_regions import annotate_regions
         region_started=time.perf_counter()
         regions=annotate_regions(self,calls+self.projections)
@@ -1101,10 +1252,72 @@ class Detector:
         atoms=[dict(atom_id=a.atom_id,type=a.candidate.type,chrom=a.candidate.chrom,pos=a.candidate.pos,
             end=a.candidate.end,length=a.candidate.sv_len,query=list(a.query),reference_consumption=a.reference_parts,
             parts=a.parts,block_index=a.block_index,parent_event=a.parent or None,
+            **({'inversion_junctions':a.inversion_junctions} if a.inversion_junctions else {}),
+            # A duplication may be normalized to an equivalent query interval
+            # when the insertion anchor is shifted through micro-homology.
+            # Keep that interval in the evidence spool so provenance audits can
+            # validate the allele represented by the parent event rather than
+            # the pre-normalization CIGAR atom.
+            source_query=list(a.source_query) if a.source_query is not None else None,
             info={k:v for k,v in a.candidate.info.items() if k!='SEQ'},
             contexts=sorted(a.contexts),sequence_sha256=hashlib.sha256(a.candidate.info.get('SEQ','').encode()).hexdigest()) for a in self.atoms.values()]
-        return DetectionResult(calls,self.contexts,self.events,atoms,len(self.cache),self.cigar_seconds,self.projections,regions,region_seconds)
+        result=DetectionResult(calls,self.contexts,self.events,atoms,len(self.cache),self.cigar_seconds,self.projections,regions,region_seconds)
+        result.local_frames=self.local_frames
+        result.reference_backbone=sorted(self.reference_backbone)
+        return result
 
 
-def detect_structures(chain,strand,backbone,read_name,sequence,reference=None,haplotype=''):
-    return Detector(chain,strand,backbone,read_name,sequence,reference,haplotype).run()
+def detect_structures(chain,strand,backbone,read_name,sequence,reference=None,haplotype='',*,alternatives=()):
+    audits=[];seconds=0.;effective=chain
+    if SVConfig.OVERLAP_RESOLUTION in ('local-aq','inv-only'):
+        from asmsv_next.overlap_resolution import recover_chain
+        started=time.perf_counter()
+        effective,audits=recover_chain(chain,strand,backbone,read_name,sequence,reference,haplotype)
+        seconds=time.perf_counter()-started
+    from asmsv_next.open_inversion import recover_open_inversions
+    cigar_evidence={}
+    started=time.perf_counter()
+    local_frames,open_audits=recover_open_inversions(
+        effective,strand,backbone,read_name,sequence,reference,haplotype,cigar_evidence=cigar_evidence)
+    open_seconds=time.perf_counter()-started
+    local_disabled=False
+    # Each failed recovery is disabled permanently. At most two rollbacks and
+    # a final pass are needed, including failures exposed by the other rollback.
+    for attempt in range(3):
+        detector=Detector(effective,strand,backbone,read_name,sequence,reference,haplotype,
+                          local_frames,cigar_evidence or None)
+        detector.check_source_paths=SVConfig.OVERLAP_RESOLUTION=='inv-only'
+        detector.alternatives=alternatives
+        detector.overlap_audits=audits
+        trial_started=time.perf_counter()
+        result=detector.run()
+        if any(a['accepted'] and not a.get('final_template_accepted') for a in audits):
+            seconds+=time.perf_counter()-trial_started
+            for audit in audits:
+                if audit['accepted']:
+                    audit.update(accepted=False,reason='CONTIG_ROLLBACK_FINAL_TEMPLATE_RECHECK')
+            effective=chain
+            if not local_disabled:
+                started=time.perf_counter()
+                local_frames,open_audits=recover_open_inversions(
+                    chain,strand,backbone,read_name,sequence,reference,haplotype,cigar_evidence=cigar_evidence)
+                open_seconds+=time.perf_counter()-started
+            continue
+        resolved={(c['left_backbone'],c['right_backbone']) for c in result.contexts
+                  if c.get('anchor_selection')=='LOCAL_INVERSION'
+                  and c['frame']=='INV' and c['resolution']=='RESOLVED'}
+        if any((f['left_anchor'],f['right_anchor']) not in resolved for f in local_frames):
+            open_seconds+=time.perf_counter()-trial_started
+            for audit in open_audits:
+                if audit['accepted']:
+                    audit.update(accepted=False,reason='FINAL_TEMPLATE_RECHECK_FAILED')
+            local_frames=[]
+            local_disabled=True
+            continue
+        result.open_inversion_audits=open_audits
+        result.open_inversion_seconds=open_seconds
+        result.effective_chain=effective
+        result.overlap_audits=audits
+        result.overlap_seconds=seconds
+        return result
+    raise RuntimeError('Structural recovery did not stabilize after both rollbacks')

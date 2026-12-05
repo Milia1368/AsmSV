@@ -30,9 +30,16 @@ origin.json
 !/docs/OUTPUT_FORMAT.md
 !/docs/CSV_EXAMPLES_EN.md
 !/docs/CSV_EXAMPLES_ZH.md
+!/docs/ANNOTATION_FIELDS.md
+!/docs/CRR_EXAMPLE.md
+!/docs/VISUALIZATION.md
 
 # Local research, release audits and experiment-specific helpers.
 /benchmarks/
+/experiments/
+/releases/
+/third_party_verix_*/
+/asmsv_next/
 /release_manifest.json
 /scripts/
 /tests/
@@ -45,3 +52,7 @@ origin.json
 !/examples/csv/data/calls.vcf.events.jsonl
 !/examples/csv/data/calls.vcf.regions.jsonl
 !/examples/csv/data/calls.vcf.regions.bed
+
+!/examples/crr/calls.vcf.gz
+!/examples/crr/calls.vcf.rearrangement_junctions.vcf.gz
+!/examples/crr/calls.vcf.regions.bed

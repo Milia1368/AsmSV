@@ -4,16 +4,25 @@ These relations assert an observed source deletion and matching inserted DNA.
 Uniqueness is scoped to observed deletions, never to the entire genome or to a
 unique mutational history. Original component calls and atoms are preserved.
 """
+from bisect import bisect_right
 from collections import defaultdict
+import edlib
 import hashlib
 import json
 from pathlib import Path
 from asmsv_next.allele_normalization import shifted_insertion
 from asmsv_next.sequence_check import reverse_complement
+from asmsv_next.config import SVConfig
 from asmsv_next.structural_detection import identifier,junction
 
 MAX_LINK_BASES=2000000
 MAX_BOUNDARY_SHIFT=15
+
+
+def base_counts(sequence):
+    """Exact rotation invariant on validated ACGT strings, in A/C/G/T order."""
+    a, c, g = sequence.count('A'), sequence.count('C'), sequence.count('G')
+    return a, c, g, len(sequence) - a - c - g
 
 
 def rotation_key(sequence):
@@ -59,23 +68,122 @@ def deletion_variants(reference,deletion,sequence):
             yield s+delta,e+delta,rotated,delta
 
 
-def link_relocations(calls,haplotype,reference,structure_dir=None):
-    index=defaultdict(list);deletions=[]
-    for call in calls:
-        if call.type!='DEL' or call.filter!='PASS' or call.info.get('ROLE') in ('COMPONENT','PROJECTION'):continue
-        if not 0<call.end-call.pos<=MAX_LINK_BASES:continue
-        sequence=reference.fetch(call.chrom,call.pos,call.end).upper()
-        if len(sequence)!=call.end-call.pos or any(c not in 'ACGT' for c in sequence):continue
-        deletions.append((call,sequence))
-        index[(len(sequence),rotation_key(sequence))].append((call,sequence,'DIRECT'))
-        inverse=reverse_complement(sequence)
-        index[(len(sequence),rotation_key(inverse))].append((call,inverse,'INVERTED'))
-    relations=[];by_query=defaultdict(list)
+def anchored_source_links(calls,haplotype,reference):
+    """Compare only independently localized donor losses and incoming sequences.
+
+    The source interval is carried by selected donor blocks. Reciprocal coverage
+    bounds shifted or nested donor candidates before fetching DNA. The predicted
+    orientation must meet the full-length similarity floor and beat its reverse.
+    Physical joins already retain their observed ports and connector sequences.
+    """
+    losses=defaultdict(list)
+    for c in calls:
+        if c.type=='DEL' and c.filter=='PASS' and c.info.get('ROLE') not in ('COMPONENT','PROJECTION'):
+            losses[c.chrom].append(c)
+    index={}
+    for chrom,rows in losses.items():
+        rows.sort(key=lambda c:c.pos)
+        index[chrom]=([c.pos for c in rows],rows)
+    pending=[]
+    for c in calls:
+        info=c.info
+        seq=c.source_payload
+        if (not seq or c.filter!='PASS' or info.get('SOURCE_STATE')!='UNKNOWN'
+                or info.get('SOURCE_CHR')==c.chrom or seq.strip('ACGT')):
+            continue
+        chrom=info['SOURCE_CHR']
+        if chrom not in index:continue
+        start,end=info['SOURCE_START'],info['SOURCE_END']
+        if min(end-start,len(seq))<=0 or max(end-start,len(seq))>MAX_LINK_BASES:continue
+        starts,rows=index[chrom]
+        # A passing interval cannot start farther away than 1/4 of source span.
+        lo=bisect_right(starts,start-(end-start)//4-1)
+        hi=bisect_right(starts,end)
+        matches={}
+        for d in rows[lo:hi]:
+            n=d.end-d.pos
+            shared=min(end,d.end)-max(start,d.pos)
+            if shared*5<4*max(n,end-start) or min(n,len(seq))*5<4*max(n,len(seq)):continue
+            dna=reference.fetch(chrom,d.pos,d.end).upper()
+            if len(dna)!=n or dna.strip('ACGT'):continue
+            other=reverse_complement(dna)
+            if info['SOURCE_ORIENT']=='INVERTED':dna,other=other,dna
+            width=max(len(seq),n)
+            limit=width//5
+            if seq==dna:edits=0
+            elif width>SVConfig.SEED_MAX_BASES:
+                # Exact equality is cheap at any supported length. Defer long
+                # nonidentical comparisons beyond the residual alignment budget.
+                info['SOURCE_ISSUE']='SOURCE_COMPARISON_BUDGET'
+                matches[('budget',d.pos,d.end)]=None
+                continue
+            else:edits=edlib.align(seq,dna,mode='NW',task='distance',k=limit)['editDistance']
+            if not 0<=edits<=limit:continue
+            opposite=0 if seq==other else (-1 if edits==0 else edlib.align(seq,other,mode='NW',task='distance',k=edits)['editDistance'])
+            matches[(d.pos,d.end)]=(d,1-edits/width) if opposite<0 else None
+        if len(matches)!=1 or None in matches.values():
+            if matches and 'SOURCE_ISSUE' not in info:info['SOURCE_ISSUE']='OBSERVED_DELETION_SOURCE_AMBIGUOUS'
+            continue
+        d,identity=next(iter(matches.values()))
+        pending.append((c,d,identity))
+    # Multiple distinct targets compete for the same observed loss.
+    targets=defaultdict(set)
+    for c,d,_ in pending:targets[d.chrom,d.pos,d.end].add((c.chrom,c.pos,c.end))
+    relations=[]
+    for c,d,identity in pending:
+        if len(targets[d.chrom,d.pos,d.end])!=1:
+            c.info['SOURCE_ISSUE']='MULTIPLE_TARGETS_FOR_OBSERVED_LOSS'
+            continue
+        atom=c.info.get('ATOM_ID') or c.id
+        link=identifier('RELOC',haplotype,atom,d.info.get('ATOM_ID',d.id),d.chrom,d.pos,d.end,c.chrom,c.pos,c.info['SOURCE_ORIENT'])
+        c.info.update(RELOCATION_ID=link,SOURCE_STATE='REMOVED',SOURCE_SIMILARITY=identity,
+                      SOURCE_SEARCH_SCOPE='ANCHORED_HAPLOTYPE_DELETION')
+        previous=set(d.info.get('RELOCATION_ID','').split(','))-{''}
+        d.info['RELOCATION_ID']=','.join(sorted(previous|{link}))
+        relations.append(dict(record_kind='RELOCATION',relation_id=link,haplotype=haplotype,
+            scope='ANCHORED_HAPLOTYPE_DELETION',evidence='ALIGNED_SOURCE_AND_OBSERVED_DELETION',
+            historical_mechanism='UNDETERMINED',source=[d.chrom,d.pos,d.end,c.info['SOURCE_ORIENT']],
+            aligned_source=[d.chrom,c.info['SOURCE_START'],c.info['SOURCE_END']],
+            target=[c.chrom,c.pos],target_queries=sorted(c.read_names),
+            source_similarity=identity,insertion_atom=atom,deletion_atom=d.info.get('ATOM_ID'),
+            context_id=c.info.get('CONTEXT_ID'),junctions=[]))
+    return relations
+
+
+def link_relocations(calls,haplotype,reference,structure_dir=None,*,by_contig=None):
+    # Exact source matching (including rotations) preserves sequence length.
+    # First identify eligible INS lengths; unrelated DELs need no FASTA read,
+    # reverse complement or minimal-rotation index. Keep original call order.
+    relations=anchored_source_links(calls,haplotype,reference)
+    insertions=[];lengths=set();target_counts=set()
     for insertion in calls:
+        if insertion.source_payload is not None:continue
         if insertion.type!='INS' or insertion.filter!='PASS' or insertion.info.get('ROLE') in ('COMPONENT','PROJECTION'):continue
         if insertion.info.get('SOURCE_STATE')=='RETAINED' or insertion.info.get('TOPOLOGY')=='DUP':continue
         sequence=insertion.info.get('SEQ','').upper()
-        if not 0<len(sequence)<=MAX_LINK_BASES or any(c not in 'ACGT' for c in sequence):continue
+        if not 0<len(sequence)<=MAX_LINK_BASES or sequence.strip('ACGT'):continue
+        counts=base_counts(sequence)
+        insertions.append((insertion,sequence,counts));lengths.add(len(sequence));target_counts.add(counts)
+    if not insertions and not relations:return []
+    index=defaultdict(list);indexed_counts=set()
+    for call in calls:
+        if call.type!='DEL' or call.filter!='PASS' or call.info.get('ROLE') in ('COMPONENT','PROJECTION'):continue
+        if call.end-call.pos not in lengths:continue
+        sequence=reference.fetch(call.chrom,call.pos,call.end).upper()
+        if len(sequence)!=call.end-call.pos or sequence.strip('ACGT'):continue
+        counts=base_counts(sequence)
+        if counts in target_counts:
+            indexed_counts.add(counts)
+            index[(len(sequence),rotation_key(sequence))].append((call,sequence,'DIRECT'))
+        if counts[::-1] in target_counts:
+            indexed_counts.add(counts[::-1])
+            inverse=reverse_complement(sequence)
+            index[(len(sequence),rotation_key(inverse))].append((call,inverse,'INVERTED'))
+    by_query=defaultdict(list)
+    for relation in relations:
+        for query in relation['target_queries']:by_query[query].append(relation)
+    for insertion,sequence,counts in insertions:
+        if counts not in indexed_counts:continue
         candidates=[]
         for deletion,original_source,orientation in index.get((len(sequence),rotation_key(sequence)),[]):
             # A same-locus replacement is not evidence of a distant relocation.
@@ -115,7 +223,9 @@ def link_relocations(calls,haplotype,reference,structure_dir=None):
             linked_sequence_sha256=hashlib.sha256(source.encode()).hexdigest(),junctions=edges)
         relations.append(relation)
         for query in insertion.read_names:by_query[query].append(relation)
-    if structure_dir:
+    if by_contig is not None:
+        by_contig.update(((haplotype,query),links) for query,links in by_query.items())
+    if structure_dir and by_query:
         for path in Path(structure_dir).glob(haplotype+'_*.json'):
             bundle=json.loads(path.read_text());links=by_query.get(bundle['query'],[])
             if not links:continue

@@ -83,7 +83,7 @@ def genotype_regions(candidate):
     if c.type in ('BND', 'TRA'):
         p = c.pos
         regions = [(c.chrom, max(0, p-1), p)]
-        if c.info.get('CHR2') and c.info.get('POS2'):
+        if c.info.get('CHR2') and c.info.get('POS2') is not None:
             p2 = int(c.info['POS2'])
             regions.append((c.info['CHR2'], max(0, p2-1), p2))
         return sorted(regions)
@@ -146,7 +146,7 @@ class GenotypeEvidence:
                 continue
             other = 1 if alt[0] else 0
             regions = genotype_regions(c)
-            copy_local = c.info.get('ROLE') == 'COMPONENT' and c.info.get('ALLELE_CONTEXT') in ('ADDED_DUPLICATE', 'DUPLICATION_JUNCTION')
+            copy_local = c.info.get('ROLE') == 'COMPONENT' and c.info.get('ALLELE_CONTEXT') in ('ADDED_DUPLICATE', 'DUPLICATION_JUNCTION', 'INCOMING_SEGMENT', 'SOURCE_JUNCTION')
             if copy_local:
                 names, reason = None, 'NONREFERENCE_COMPONENT'
             else:

@@ -92,7 +92,8 @@ def diagram_for_structure(structure):
                   ref=[], alt=[], notes=[])
     edits = edit_list(structure)
     names = {'REFERENCE':'发生在参考框架内', 'ADDED_DUPLICATE':'发生在新增拷贝内',
-             'DUPLICATION_JUNCTION':'发生在复制连接处'}
+             'DUPLICATION_JUNCTION':'发生在复制连接处', 'INCOMING_SEGMENT':'发生在插入片段内',
+             'SOURCE_JUNCTION':'发生在来源片段连接处'}
     result['summaries'] = [dict(type=e['type'], length=e['length'],
                                 context=e['context'], text=names.get(e['context'], '编辑归属见证据详情'))
                            for e in sorted(edits,key=lambda e:(e['type']!='DEL',e['chrom'],e['start']))]
@@ -230,6 +231,12 @@ def native_copy_diagram(record, structure=None):
     return result
 
 
+def allele_cuts(record):
+    if 'RIGHT_PADDED' in record['info']:
+        return 0, record['end']-1
+    return record['pos'], record['end']
+
+
 def replacement_diagram(record):
     info=record['info']
     result=dict(status='partial',frame='DELINS',native_type='DELINS',haplotype='VCF',
@@ -237,13 +244,14 @@ def replacement_diagram(record):
                 annotations=['同一局部替换的 DEL＋INS 表达；不声称唯一编辑分解或两个独立突变。'])
     try:
         deleted,inserted=int(info['DEL_LEN']),int(info['INS_LEN'])
-        if min(deleted,inserted)<=0 or record['end']-record['pos']!=deleted:
+        start,end=allele_cuts(record)
+        if min(deleted,inserted)<=0 or end-start!=deleted:
             raise ValueError('REPLACEMENT_LENGTHS_DISAGREE')
-        token=dict(label='D',kind='segment',chrom=record['chrom'],start=record['pos'],end=record['end'],
+        token=dict(label='D',kind='segment',chrom=record['chrom'],start=start,end=end,
                    length=deleted,direction='+',deletion_ids=['replacement'])
         edit=dict(id='replacement',length=inserted,context='REFERENCE')
         result.update(status='supported',ref=[group('reference','被替换的参考片段',[token],
-                                                    source=[record['chrom'],record['pos'],record['end']])],
+                                                    source=[record['chrom'],start,end])],
                       alt=[group('replacement','DEL＋INS · 局部替换',
                                  [dict(token,kind='missing'),insertion(edit)])],
                       summaries=[dict(type='DEL',length=deleted,text='局部替换中的参考缺失'),

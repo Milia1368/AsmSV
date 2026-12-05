@@ -73,10 +73,24 @@ def _path_evidence(detector, context):
         indices.append(right)
     bounds = {i: [detector.chain[i].qs, detector.chain[i].qe] for i in indices}
     conflicts = set()
+    recovered = {}
     for i, j in zip(indices, indices[1:]):
         if bounds[j][0] < bounds[i][1]:
             if detector.exact_overlap(detector.chain[i], detector.chain[j], bounds[j][0], bounds[i][1]):
                 bounds[j][0] = bounds[i][1]
+            elif detector.check_source_paths and detector.chain[i].ref_name != detector.chain[j].ref_name:
+                from asmsv_next.source_path import overlap_cut
+                # Adjacent overlaps may not consume the same private anchor.
+                upper=bounds[j][1]
+                nxt=j+1
+                if nxt in bounds:upper=min(upper,bounds[nxt][0])
+                cut=overlap_cut(detector,detector.chain[i],detector.chain[j],bounds[i][0],upper)
+                if cut is None:
+                    conflicts.add((i,j))
+                else:
+                    bounds[i][1]=bounds[j][0]=cut['cut']
+                    recovered[i,j]=cut
+                    context.setdefault('source_overlap_cuts',[]).append(dict(left_index=i,right_index=j,**cut))
             else:
                 conflicts.add((i, j))
     occurrences = []
@@ -87,6 +101,7 @@ def _path_evidence(detector, context):
         occurrences.append(dict(occurrence_id=identifier('OCC', detector.haplotype, detector.name,
             block.score_root.raw.alignment_id, qs, qe), block_index=index,
             alignment_id=block.score_root.raw.alignment_id, query=[qs, qe],
+            mapq=block.mapq,
             reference=[block.ref_name, min(a, b) if a is not None and b is not None else block.ref_start,
                        max(a, b) if a is not None and b is not None else block.ref_end, block.strand],
             role='LEFT_ANCHOR' if index == left else 'RIGHT_ANCHOR' if index == right else 'MEMBER',
@@ -117,8 +132,12 @@ def _path_evidence(detector, context):
                 # A normal selected-path step is not a novel adjacency.
                 continue
         if reason:
-            breaks.append(dict(left_occurrence=first['occurrence_id'], right_occurrence=second['occurrence_id'],
-                               query=[qs, qe], reason=reason))
+            rejected = dict(left_occurrence=first['occurrence_id'], right_occurrence=second['occurrence_id'],
+                            query=[qs, qe], reason=reason)
+            if a.ref_name != b.ref_name and reason != 'QUERY_OWNERSHIP_CONFLICT':
+                rejected['terminal_exact'] = [first['exit'] is not None and _exact_anchor(a, qs, True, detector.k),
+                                              second['entry'] is not None and _exact_anchor(b, qe, False, detector.k)]
+            breaks.append(rejected)
             continue
         edge = junction(detector.haplotype, detector.name, context['context_id'], first['exit'], second['entry'], [qs, qe])
         edge['junction_id'] = identifier('JUNC', context['context_id'], first['occurrence_id'], second['occurrence_id'], edge['left'], edge['right'])
@@ -127,6 +146,11 @@ def _path_evidence(detector, context):
                     left_occurrence=first['occurrence_id'], right_occurrence=second['occurrence_id'],
                     inserted_sequence=inserted, sequence_length=len(inserted),
                     sequence_sha256=hashlib.sha256(inserted.encode()).hexdigest(), noncollinear=not same_axis or rg < 0)
+        if (i,j) in recovered:
+            cut=recovered[i,j]
+            edge['evidence']='LOCAL_AQ_SOURCE_FLANKS'
+            if cut['imprecise']:
+                edge['imprecise']=True
         edges.append(edge)
     return occurrences, edges, breaks
 
@@ -153,7 +177,8 @@ def annotate_regions(detector, calls):
             continue
         region_id = identifier('REGION', POLICY, context['context_id'])
         context['region_id'] = region_id
-        occurrences, edges, breaks = _path_evidence(detector, context)
+        saved=detector.path_evidence.get(context['context_id'])
+        occurrences, edges, breaks = saved if saved is not None else _path_evidence(detector, context)
         # Existing template/atom edges remain available. Add each physical join
         # once; never let an uncertain transition replace a certified edge.
         existing = context.setdefault('junctions', [])
@@ -173,6 +198,8 @@ def annotate_regions(detector, calls):
         for edge in existing:
             edge.setdefault('evidence', 'TEMPLATE_RECORDED')
             edge.setdefault('adjacency_status', 'TEMPLATE_RECORDED')
+            if context.get('overlap_resolution'):
+                edge.update(evidence='LOCAL_AQ_BOUNDARY_MODEL',adjacency_status='TEMPLATE_RECORDED')
         boundaries = dict(left=_boundary(detector, context['left_backbone'], True),
                           right=_boundary(detector, context['right_backbone'], False))
         qleft = boundaries['left']['query_position']
@@ -225,6 +252,29 @@ def annotate_regions(detector, calls):
             observed_path=occurrences, junctions=existing, unretained_transitions=breaks,
             separators=context['separators'], sequence_checks=context.get('sequence_checks', []),
             counts_as_variant=False, genotype=None)
+        if context.get('source_cluster_evidence'):
+            region['source_cluster_evidence'] = context['source_cluster_evidence']
+        if context.get('overlap_resolution'):
+            region['evidence_scope']='LOCAL_AQ_BOUNDARY_MODEL'
+            region['overlap_resolution']=context['overlap_resolution']
+            region['template_resolution']=context.get('template_resolution','RESOLVED')
+            region['call_filter']=context.get('call_filter','PARTIAL')
+            region['boundary_status']='INFERRED'
+        from asmsv_next.regional_annotations import candidate_groups
+        region['candidate_groups'] = candidate_groups(region, SVConfig.REGION_REF_GAP,
+            SVConfig.REGION_QUERY_GAP, SVConfig.MIN_SV_SIZE)
+        region['grouping_policy'] = dict(reference_gap=SVConfig.REGION_REF_GAP,
+            query_gap=SVConfig.REGION_QUERY_GAP, classification='CANDIDATE_ONLY',
+            boundary_policy='COARSE_KEEP_DIAGNOSTICS')
+        from asmsv_next.overlap_region_annotation import failed_overlap_annotation
+        fallback = failed_overlap_annotation(detector, context, region)
+        if fallback is not None:
+            region['overlap_attempt'] = fallback
+        from asmsv_next.regional_annotations import region_annotation_fields
+        fields, quality = region_annotation_fields(region)
+        region['branch_alignment_quality'] = quality
+        region['annotation_reason_categories'] = fields['CRR_REASON_CATEGORIES'].split(',')
+        region['annotation_reasons'] = fields['CRR_REASONS'].split(',')
         regions.append(region)
         for atom_id in atom_ids:
             atom = detector.atoms.get(atom_id)

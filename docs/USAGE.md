@@ -1,160 +1,154 @@
-# AsmSV user guide
+# Running AsmSV
 
-The historical `release/asmsv-v1.3.0` branch now provides **1.4.0.dev0**. Earlier 1.3.0 builds have different calling behavior; retain the version, source hashes and input provenance when comparing runs. The run manifest records `software_version`, and VCF headers record `asmsvVersion`.
+AsmSV 1.8.5.dev1 calls structural variants from two haplotype-resolved assemblies aligned to the same reference. A calling run requires four arguments. All other caller options are listed below with their defaults. Run `asmSV --help` for the command-line synopsis.
 
-## Inputs
-
-AsmSV requires `--bam1`, `--bam2`, `--ref` and `--aligner`. Both BAMs must describe assemblies aligned to the same reference. Reference identifiers and lengths must match the FASTA dictionary.
-
-Supported source declarations are `minimap2`, `winnowmap` and `vacmap` (`winnowmap2` is an alias). HG002–CHM13 reference INS/DEL evaluation covers minimap2 asm5/asm20, Winnowmap asm20 and VACmap asm inputs. Alignment evidence and accuracy still vary across these inputs.
-
-Retain primary and supplementary alignments with real CIGARs. EQX, MD or cs provide alignment-difference information; valid NM tags can also be used when supported. Text `CG:Z` replacement CIGARs are unsupported. For hard-clipped inputs without a complete BAM sequence, supply indexed original assemblies through `--query-fasta1/2`.
+[Basic command](#basic-command) · [Directories and BAM reuse](#reuse-sorted-bams) · [Calling options](#calling-options) · [Custom scoring](#custom-scoring) · [Troubleshooting](#detailed-evidence-and-troubleshooting)
 
 ## Basic command
 
 ```bash
-asmSV --aligner minimap2 \
-  --bam1 hap1.bam --bam2 hap2.bam \
-  --ref reference.fa --sample SAMPLE \
-  -t 4 -o calls.vcf
+asmSV --aligner minimap2 --bam1 hap1.bam --bam2 hap2.bam --ref reference.fa
 ```
 
-The source mode is inferred from consistent BAM program headers. Use `--aligner-preset` when an explicit declaration is needed. Conflicting source declarations are reported. Source modes describe the BAM's origin; they do not select numerical caller parameters.
+This writes `results.vcf` in the current directory, uses sample name `SAMPLE` and runs with four threads. To set the sample and output path, add `--sample HG002 -o results/HG002.vcf`. For assembly-to-BAM commands, see the [quick start](../README.md#quick-start).
 
-All supported sources use the fixed `common-assembly-hq-v5` sequence/DP template: match reward 1, mismatch cost 19, gap open (39,81), gap extend (3,1), structural threshold/scale 50/10; DP query gap 0.25, excess overlap 0.5, chromosome change 500 and inversion 200. Scores are reconstructed from CIGAR/difference evidence and weighted by MAPQ. Native AS is not read or stored; upstream `-A/-B/-O/-E` flags do not supply caller coefficients. Different scoring flags between the two BAMs are allowed and recorded.
-
-For an explicit experiment, pass `--preset-file presets/common-assembly-hq-v5.json` or a custom schema-5 JSON. Partial JSON overrides inherit the fixed common template. Source-specific defaults from earlier builds must be supplied explicitly to reproduce their numerical scoring; selecting `--aligner-preset asm20` alone now only declares provenance. The supplied example is the same template used without a preset file. High-divergence or error-rich assemblies require separate calibration; the HG002 evaluation does not establish an optimum for those inputs.
-
-## Common options
-
-| Option | Default | Description |
+| Required argument | Value | Purpose |
 | --- | --- | --- |
-| `--bam1`, `--bam2` | Required | Haplotype assembly alignments |
-| `--ref` | Required | Indexed reference FASTA |
-| `--aligner` | Required | Source aligner |
-| `--aligner-preset` | BAM header or declared-tool mode | Source mode for provenance and consistency checks |
-| `--preset-file` | Fixed common template | Explicit schema-5 sequence/DP override |
-| `--sample` | SAMPLE | Output VCF sample name |
-| `-o`, `--output` | results.vcf | Main output path |
-| `-t`, `--threads` | 4 | Workers per haplotype |
-| `--min-sv` | 30 | Minimum variant-size setting, in bp |
-| --min-inv / --min-inv-size | follows --min-sv | Minimum standalone INV span; independent of INS/DEL and CPX inversion frames |
-| --max-indel-size | -1 | Inclusive INS/DEL reporting maximum; larger records retain type/sequence with OVERSIZE |
-| --max-ref-gap | 150,000 | Reference-gap bound for heuristic fallback; not a universal cap or TRA classification threshold |
-| `--min-mapq` | 10 | Minimum alignment MAPQ |
-| `--query-fasta1/2` | None | Indexed original assembly FASTAs |
-| `--sorted-bam1/2` | Automatic | Existing name-sorted BAMs |
-| `--work-dir` | Beside each input BAM | Override the reusable sorting cache directory |
-| `--scratch-dir` | System temporary directory | BAM sort spill files and temporary structural evidence |
-| `--genotyping` | assembly | assembly, evidence or presence |
-| `--vcf-info` | minimal | minimal or full annotation profile |
-| `--junction-vcf` | Disabled | Write a separate BND projection, including retained connections from incomplete regions |
-| `--mask` | None | Exclude candidates overlapping a reference BED |
-| `--max-sv` | 1,500,000 | Duplication-gain OVERSIZE setting; -1 disables it; not a universal length filter |
+| `--aligner` | `minimap2`, `winnowmap` or `vacmap` | Aligner used to produce both BAM files. |
+| `--bam1` | BAM path | Haplotype 1 alignments. Preserve primary and supplementary records and their CIGAR strings. |
+| `--bam2` | BAM path | Haplotype 2 alignments against the same reference. |
+| `--ref` | Indexed FASTA path | Reference used for alignment. BAM reference names and lengths must agree with this FASTA. Index it with `samtools faidx reference.fa`. |
 
-Use `asmSV --help` for all options. Changing the minimum size can affect detection and grouping; it is not equivalent to applying a post-calling VCF size filter.
+### Assembly sequences and alignment settings
+
+| Optional argument | Default | Purpose |
+| --- | --- | --- |
+| `--query-fasta1`, `--query-fasta2` | Read the contig sequence from the corresponding BAM | Indexed assembly FASTA for haplotype 1 or 2. Supply it for any haplotype whose BAM lacks a full-length `SEQ` record for a contig used in calling. Each FASTA can be supplied independently. |
+| `--aligner-preset` | Read the mode from BAM `@PG` when available | Declare and check the upstream alignment mode. Supported modes are `asm5`, `asm10`, `asm20` for minimap2 and Winnowmap, and `asm` for VACmap. If the mode is absent, AsmSV assumes `asm5` or, for VACmap, `asm`. Specify the actual mode if it differs from that fallback. |
+| `--preset-file` | Built-in scoring | Schema 5 JSON file overriding AsmSV's alignment scores (`aq`) or path penalties (`dp`). All upstream aligners use the same default caller scores. [Custom scoring](#custom-scoring) |
+
+One full-length BAM sequence is sufficient even if supplementary records for the same contig are hard-clipped. If no record contains the complete sequence and no assembly FASTA is supplied, AsmSV stops and names the contig. Matching BAM and FASTA sequences provide the same bases for calling. EQX CIGAR, MD or cs can locate individual sequence differences for boundary refinement. NM alone supplies counts.
 
 ## Reuse sorted BAMs
 
-Without `--sorted-bam1/2` or `--work-dir`, each input gets a cache in its own directory:
-
-```text
-/data/hap1.bam  -> /data/hap1.asmsv.qname.bam
-/other/hap2.bam -> /other/hap2.asmsv.qname.bam
-```
-
-Each cache has a `.bam.json` receipt recording the input's resolved path, size and modification time, and the cached BAM's identity. Before reuse, AsmSV checks this receipt, BAM integrity with quickcheck, and its queryname sort header. A missing/stale receipt, changed input or invalid cache triggers regeneration. Complete cache files are published atomically; original inputs are not modified. Automatically managed `*.asmsv.qname.bam` and their receipts may be replaced when validation fails.
-
-Changing the VCF output directory reuses the same input-local caches. For an input directory that is not writable, or to place caches on a local disk, set `--work-dir /path/to/writable/cache`. An explicit work directory overrides input-local caches and retains the previous hash-based cache layout, including reuse of valid older receipts. Version 1.3.0 output-local `cache/` files remain available via `--work-dir /previous/output/cache`.
-
-You can also prepare grouped BAMs yourself. Explicit `--sorted-bam1/2` takes precedence over automatic caching for that haplotype and leaves supplied files unchanged:
+AsmSV processes all alignments of a contig together, so it groups each BAM by query name. For repeated runs, keep sorted BAMs in a persistent cache and use fast temporary storage for sorting and intermediate evidence.
 
 ```bash
-samtools sort -n -@ 4 -o hap1.qname.bam hap1.bam
-samtools sort -n -@ 4 -o hap2.qname.bam hap2.bam
-asmSV --aligner minimap2 \
-  --bam1 hap1.bam --bam2 hap2.bam \
-  --sorted-bam1 hap1.qname.bam --sorted-bam2 hap2.qname.bam \
-  --ref reference.fa -t 4 -o calls.vcf
+asmSV --aligner minimap2 --bam1 hap1.bam --bam2 hap2.bam --ref reference.fa \
+  --work-dir cache --scratch-dir scratch --sample HG002 -o results/HG002.vcf
 ```
 
-Supplied query-name groups must be contiguous. Coordinate-sorted BAM indexes are not required by the caller.
+Here `cache` and `scratch` are example **directory names** relative to the current working directory. Both options take one writable directory path. Choose any name, or supply an absolute path. AsmSV creates the directories when needed.
 
-## Source annotations and optional realignment
+| Optional argument | Default | What it stores and when it is reused |
+| --- | --- | --- |
+| `--work-dir DIR` | Beside each input BAM | Persistent cache of BAMs sorted by query name and their validation metadata. On later runs, use the same directory to reuse matching caches automatically, including after changing calling parameters or the output name. |
+| `--scratch-dir DIR` | System temporary directory | Parent directory for per-run sort chunks and intermediate structural evidence. AsmSV removes its temporary subdirectories on normal completion. Later runs can use the same parent directory and create fresh temporary files. |
+| `--sorted-bam1 FILE`, `--sorted-bam2 FILE` | Automatic selection for each haplotype | Explicit paths to existing query-name-sorted copies of `--bam1` and `--bam2`. Supply either or both alongside the original inputs. File names are arbitrary. Each supplied BAM must declare `@HD SO:queryname`, group records by query name, and contain the same alignments and reference/read-group dictionaries as its original. |
 
-`--dup-source-search` accepts `off`, `adjacent` (default) or `local`. Local search additionally uses a bounded same-chromosome region controlled by `--dup-source-radius`. A source annotation alone does not prove retained duplication. Wider searches can take longer and may expose additional ambiguity.
+**Selection order.** For each haplotype, AsmSV first uses an explicitly supplied sorted BAM. Otherwise, it reads an input already marked `SO:queryname` directly. For other inputs it checks its cache and looks for a matching query-name-sorted BAM beside the input. An existing candidate without matching validation metadata is checked against the original alignment records. If no valid copy is available, AsmSV sorts the input and saves a new cache. An invalid *explicitly supplied* sorted BAM raises an error.
 
-Optional replacement realignment is disabled by default:
+**Cache names.** With input `hap1.bam` and no `--work-dir`, a newly created cache is `hap1.asmsv.qname.bam` with metadata in `hap1.asmsv.qname.bam.json`. With `--work-dir cache`, the new files are `cache/<key>.qname.bam` and `cache/<key>.json`. The key uses the original BAM's absolute path, size and modification time. Keep the generated names and metadata together for fast validation. If AsmSV finds an existing valid BAM elsewhere beside the input, the metadata can point to that file. A read-only input directory is sufficient when a writable work directory is supplied.
+
+**Checking reuse.** In `<output>.run.json`, inspect `bam_preparation.hap1` and `bam_preparation.hap2`. Each gives the selected path and an `action`, such as `sorted-new` (sorted during this run), `receipt-cache` (reused a validated cache), or `input-already-queryname` (used the original directly). Variant calling runs again each time. If the cache has been removed, AsmSV searches for a valid sorted copy and rebuilds it if needed.
+
+## Calling options
+
+All arguments in this section are optional. Directory and cache options are listed above. Options shown together as aliases set the same value.
+
+### Output and execution
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `-o`, `--output FILE` | `results.vcf` | Path to the main VCF. Parent directories are created as needed. Use a filename such as `results/HG002.vcf` or `results/HG002.vcf.gz` for BGZF compression. Companion suffixes are appended to the complete name. |
+| `--sample NAME` | `SAMPLE` | Sample name in the VCF. Use a nonempty name without whitespace. |
+| `-t`, `--threads N` | 4 | Worker budget shared across haplotypes, also used for BAM sorting. Minimum 1. |
+| `--sequence-transport MODE` | `auto` | `auto` uses shared memory for large BAM-derived query sequences when available. `copy` transfers them to workers by copying. |
+| `--vcf-info LEVEL` | `minimal` | `minimal` writes biological annotations. `full` adds diagnostic INFO fields to the VCFs. |
+| `--write-evidence` (alias `--junction-vcf`) | Off | Also write `.events.jsonl`, `.regions.jsonl` and the full connection projection `.junctions.vcf`. The default rearrangement junction VCF is always written. |
+| `--trace-dir DIR` | Off | Retain per-contig JSON diagnostics for input alignments, selected paths and candidate calls. Use a separate trace directory for each run whose traces you want to keep. |
+| `--debug` | Off | Enable debug-level logging. |
+| `-h`, `--help` · `--version` | — | Print help or the installed version and exit. These commands run without BAM or FASTA inputs. |
+
+With `-o calls.vcf.gz`, the main VCF is compressed and companion VCFs retain names such as `calls.vcf.gz.components.vcf`. Use distinct output paths for concurrent runs. When reusing an output name, read the new results once `.run.json` reports `COMPLETE`. [Output files and coordinates](OUTPUT_FORMAT.md)
+
+### Detection thresholds and local sequence checks
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `--min-mapq N` | 10 | Minimum MAPQ for an alignment to enter path selection. Range 0–254. MAPQ 255 denotes unknown mapping quality. |
+| `--min-sv BP` | 30 | Minimum positive length used by indel and structural templates. Replacement detection also evaluates the query and reference gaps. |
+| `--min-inv BP` (alias `--min-inv-size`) | Follows `--min-sv` | Minimum span of a standalone inversion. Inversion-containing composite templates have their own criteria. |
+| `--gap-tol BP` | 100 | Gap tolerance for split alignments and local sequence interpretation. Lowering it allows shorter gaps on both the query and reference to enter replacement analysis. Minimum 1. |
+| `--max-ref-gap BP` | 150,000 | Reference-gap limit for the heuristic gap interpretation. Exact sequence models and CIGAR-supported indels are evaluated separately. Minimum 1. |
+| `--max-indel-size BP` | `-1` (off) | Mark INS/DEL longer than the given size with `FILTER=OVERSIZE`. Records at the limit remain within the cap. |
+| `--max-sv BP` | 1,500,000 | Mark duplication-model calls `OVERSIZE` when their added length reaches this threshold. Use `-1` to disable this duplication filter. |
+| `--dup-source-search MODE` (alias `--copy-source-search`) | `adjacent` | For an insertion, check adjacent reference sequence for a candidate copy source. `local` searches the same chromosome within the specified radius. `off` skips this search. Branch alignments can independently supply source evidence. |
+| `--dup-source-radius BP` (alias `--copy-source-radius`) | 100,000 | In `local` mode, maximum distance from the insertion site to the candidate source start. Accepts zero. |
+| `--replacement-realign MODE` | `off` | `fallback` attempts bounded wavefront realignment after unresolved local sequence comparisons. Requires the optional `pywfa` dependency, available with `python -m pip install '.[realign]'` from source. |
+| `--repeat-indel-rescue on/off` | `on` | In an unresolved repetitive gap between backbone alignments, check whether one indel with at most one accompanying substitution explains the gap. |
+| `--seed-max-bases BP` | 20,000 | Local sequence-comparison budget. For seed chaining, this applies to query and reference lengths combined. Larger comparisons may still use an exact or sparse-seed model. Minimum 1. |
+| `--seed-max-blocks N` | 1,000 | Limit the number of candidate matching blocks in local seed chaining and bounded overlap checks. Minimum 1. |
+
+Both enabled `OVERSIZE` thresholds must be at least `--min-sv`. They flag records in the VCF.
+
+### Genotyping policy
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `--genotyping MODE` | `assembly` | Select how to genotype an ALT allele observed on one haplotype. The three policies are described below. |
+
+- **`assembly`** checks the other haplotype for reference support. For ordinary one-sided ALT alleles, it retains a dosage estimate of `0/1` and sets sample `FT` when reference support is insufficient.
+- **`evidence`** reports a partial genotype such as `1/.` when the other haplotype lacks adequate reference evidence.
+- **`presence`** assigns genotypes from haplotype presence alone.
+
+Under either evidence-aware policy, an edit confined to an added copy or its junction may have a partial genotype. Read `FT` for genotype confidence and `PS` for local phase. [Genotype annotations](ANNOTATION_FIELDS.md#genotypes)
+
+### Masking and unresolved regions
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `--mask FILE` | Off | Exclude variant candidates overlapping a reference BED (plain text or gzip). For an interval allele the mask must cover at least half its span. A point allele is tested at one base. Dependent edits and projections follow their parent. Regional diagnostics remain available. |
+| `--region-vcf on/off` | `on` | Include eligible candidate rearrangement region (CRR) summaries in the main VCF with `FILTER=CRR`. With `off`, the regional BED remains available. |
+| `--region-ref-gap BP` | 100,000 | Maximum reference gap for grouping consecutive candidate source blocks in an unresolved region. |
+| `--region-query-gap BP` | 20,000 | Maximum assembly gap from the current group's extent to the next candidate block. |
+
+Both region grouping thresholds accept zero. They affect regional annotations independently of the criteria for calling a duplication or resolving a source segment. [Worked CRR example](CRR_EXAMPLE.md)
+
+## Custom scoring
+
+Supply `--preset-file scoring.json` to override individual alignment scores (`aq`) or dynamic programming penalties (`dp`). For example, this schema 5 JSON changes the base chromosome-switch penalty from 500 to 250. Omitted values retain their defaults.
+
+```json
+{
+  "schema_version": 5,
+  "dp": { "cross_chromosome": 250 }
+}
+```
+
+With `-o calls.vcf`, the resolved settings are saved in `calls.vcf.preset.json`. [Complete default scoring configuration](../presets/common-assembly-hq-v5.json)
+
+## Installation example
+
+Run the bundled example from the source directory after installation.
 
 ```bash
-python -m pip install '.[realign]'
-asmSV --aligner minimap2 --bam1 hap1.bam --bam2 hap2.bam \
-  --ref reference.fa --replacement-realign fallback -o calls.vcf
+python examples/make_toy_inputs.py --output toy
+asmSV --aligner minimap2 --bam1 toy/hap1.bam --bam2 toy/hap2.bam \
+  --ref toy/reference.fa -t 2 -o toy/calls.vcf
 ```
 
-The optional feature has execution limits. Failure to resolve a structure is retained in diagnostic output. Existing `--copy-source-*` spellings remain aliases for `--dup-source-*`.
+Haplotype 1 contains a 200 bp deletion and a 60 bp insertion. Both can be inspected in `toy/calls.vcf.indels.vcf`.
 
-## Alignment diagnostics
+## Detailed evidence and troubleshooting
 
-`--trace-dir` writes alignment-support, path and candidate diagnostics. `E_effective` is the caller's node reward, not the upstream AS score. The trace no longer contains `native_AS`, `AQ_sequence`, `AQ_effective` or `summary.evaluation_length`; `summary.has_evaluated_bases` retains the explicit evidence-availability check. The schema-5 `aq` parameter group and `.run.json` timing key `stage_seconds.aq` retain their historical names for compatibility, although normalized AQ density is no longer computed.
-
-## Memory and temporary files
-
-Increasing the worker count can increase peak memory. Use `--work-dir` for reusable sorting storage and `--scratch-dir` for temporary files. `--sequence-transport copy` selects process copies instead of automatic shared-memory transport. Original assembly FASTAs can provide sequence access without relying on a complete BAM SEQ.
-
-Name sorting uses the system temporary directory (or `--scratch-dir`) for spill files and publishes each completed BAM beside its input, or in an explicit `--work-dir`. Prefer a local disk with sufficient free space for temporary files. Input-local caches on network storage can still be slower to create; use a local `--work-dir` when appropriate. A first run includes both BAM sorts; a cache hit skips them. Cached-input timings therefore do not describe a first run.
-
-AsmSV logs each preparation/calling stage, cache hits and a heartbeat every 30 seconds while a stage is running. The `.run.json` records the current stage, per-stage wall times, total elapsed seconds, and the pysam/samtools versions and libdeflate availability. A long sort does not mean variant detection has started.
-
-BAM compression speed also depends on how pysam was built. The startup log reports `libdeflate=False` when that acceleration is unavailable. Check the active interpreter with:
-
-```bash
-python -c 'import pysam, pysam.config; print(pysam.__version__, pysam.config.HAVE_LIBDEFLATE)'
-```
-
-For a conda installation, install a libdeflate-enabled pysam before installing AsmSV. One validated version is 0.23.3; the version alone does not guarantee build features. Full environment creation and installation steps are in the [README](../README.md#install-the-current-branch):
-
-```bash
-conda install --override-channels -c defaults pysam=0.23.3 pip
-python -m pip install .
-```
-
-## Upgrading from 1.2.x
-
-The distribution name remains AsmSV and the executable remains `asmSV`. This version requires Python 3.10 or newer. Declare the source aligner explicitly and review `asmSV --help` before reusing older commands.
-
-The current output uses CPX and DELINS annotations and separate event/component/reference-change views. Older CSV subtype names and script assumptions should not be applied without checking the [output specification](OUTPUT_FORMAT.md). Historical development-only `--detector` and `--min-csv` switches are not supported.
-
-## Troubleshooting
-
-| Symptom | Check |
+| Observation | What to inspect |
 | --- | --- |
-| BAM/FASTA dictionary mismatch | Reference names, sequence lengths and reference version |
-| Missing complete query sequence | Supply indexed matching original assembly FASTAs |
-| Query-name groups are not contiguous | Recreate the name-sorted BAM cache |
-| Cannot create a sorting cache beside the input | Supply a writable `--work-dir` or existing `--sorted-bam1/2` |
-| Source/preset conflict | BAM `@PG` commands and `--aligner` / `--aligner-preset` |
-| Empty or partial result | Log, MAPQ, assembly coverage, run completion and partial-call annotations |
-| Unexpected genotype | FORMAT/FT, phase sets and completeness of both assemblies |
-| Excess memory | Worker count, input fragmentation, temporary storage and sequence transport |
-| Slow first run / long BAM sort | Stage log, libdeflate-enabled pysam, local `--scratch-dir`, and reusable `--work-dir`; compare timings with the same cache conditions |
+| The input BAM directory is read-only | Use a writable `--work-dir` or supply the known query-name-sorted BAMs explicitly. |
+| A later run spends time scanning BAMs | Check the cache paths and validation metadata. A matching file without valid metadata can require a full content comparison. See `bam_preparation` in the run JSON. |
+| The reference dictionary or assembly sequence fails validation | Check the FASTA indexes, reference names and lengths, and the haplotype assignment of each input. Supply the assembly FASTA for a contig with incomplete BAM sequence. |
+| A run stopped before completion | Inspect `.log` and the status in `.run.json`. A failed run can leave a mixture of new and previous output files. After a successful default rerun, AsmSV removes managed optional evidence files from the preceding run at that prefix. |
+| An indel or junction appears in several views | Follow the event, component and junction identifiers before counting. [Output format](OUTPUT_FORMAT.md) |
+| A region or allele needs closer inspection | Use `REGION_ID` for regional evidence and `EVENT_JUNCTIONS` for allele-specific junctions. [Annotation fields](ANNOTATION_FIELDS.md) · [Visualization and export](VISUALIZATION.md) |
 
-`--mask` removes calls; it is not a repeat-region annotation option. Avoid applying an exclusion BED when the intention is only to label regions.
-
-## Optional evaluation
-
-For reference INS/DEL comparisons, use the `.indels.vcf` projection with a declared reference, truth set, confident regions and matching protocol. The optional `benchmark` extra provides the pinned Truvari version; development evaluation wrappers are kept locally. Use fresh output directories and save the exact benchmark command. Allele matching, genotype concordance and structural-event recovery measure different aspects of a result.
-
-
-## Complete insertion sequences and source links
-
-Current1.3.0 builds retain all available INS payloads in ALT and .sequences.fa with length/SHA256 links. Inspect .indels.vcf for reference changes and .junctions.vcf (enabled by --junction-vcf) for paired source/target topology. RELOCATION_ID identifies same-haplotype sequence-compatible DEL/INS links; inspect the corresponding RELOCATION record in .events.jsonl for source-search scope, original atoms and exact boundary-equivalence proof.
-
-Use --tandem-target-indels only when you need the separate .target_indels.vcf representation at declared tandem-copy targets. Default reference indels and this view describe equivalent alleles and must not be pooled. Declare the chosen view in a benchmark; a distance window can distinguish equivalent tandem boundaries. See [output semantics](OUTPUT_FORMAT.md).
-
-
-## Independent inversion and indel size policies
-
-Use --min-sv 50 --min-inv 30 to retain supported standalone inversions down to 30 bp while keeping the INS/DEL minimum at 50 bp. A lower reporting threshold does not create missing alignment evidence; the pure exact-gap model also needs its intrinsic 16-bp core and usable flanks.
-
-Known INS payloads remain complete literal ALT at every length, including OVERSIZE records. --max-indel-size 10000 marks INS/DEL records longer than 10,000 bp; it does not convert them to TRA. --max-ref-gap controls only heuristic fallback, so a directly observed CIGAR deletion or a certified pure deletion can be larger. Duplication --max-sv remains separate. INS/DEL projections of a DUP follow the indel report cap; the DUP parent and BND view have their own semantics and must not be summed as independent events.
+The run JSON records input identities, effective configuration, BAM preparation and completion status. See `.resources.json` for elapsed time, CPU and memory use.

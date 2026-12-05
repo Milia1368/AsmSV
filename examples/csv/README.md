@@ -1,10 +1,6 @@
-# CSV example data / CSV 示例数据
+# CSV example data · 复杂结构变异示例
 
-[English walkthrough](../../docs/CSV_EXAMPLES_EN.md) · [中文逐例说明](../../docs/CSV_EXAMPLES_ZH.md)
-
-This package contains five selected real AsmSV 1.3.0 report units and one separate incomplete region from frozen HG002-to-CHM13v2.0 output. It is an output-reading example, not a truth set or a detection benchmark. The caller was not rerun to create the subset.
-
-本包保留五个真实报告单元及一个独立未解析区域，用于结果阅读。它不是生物学真值或检测性能基准；提取时没有重新运行检测器。
+These files contain five AsmSV 1.3.0 alleles and one partially resolved region from HG002 aligned to CHM13v2.0. The VCF data rows preserve the original calls. The JSONL excerpts retain linked objects and their original block indices. Example IDs are specific to these files. [English interpretation](../../docs/CSV_EXAMPLES_EN.md) · [中文判读](../../docs/CSV_EXAMPLES_ZH.md)
 
 | File | Contents / 内容 |
 | --- | --- |
@@ -19,23 +15,14 @@ This package contains five selected real AsmSV 1.3.0 report units and one separa
 | `inspect_csv.py` | Read-only event/region inspection / 只读查询脚本 |
 | `figures/` | REF/ALT cartoons for E1–E3, not to scale / 非按比例结构示意 |
 
-VCF data lines remain unchanged; the headers add a subset note. JSONL is an excerpt: original block indices are retained, unrelated objects and the full-contig genotyping index are omitted. It cannot be used to rerun detection or infer assembly sequence from missing objects. The frozen source VCF header date is 20261102; the source bundle was retained in the 20261103 region-validation collection. The current maintenance version remains 1.3.0; provenance retains the source scoring preset and implementation hash.
+## Run the examples
 
-VCF 数据行未改写，文件头增加摘录说明。JSONL只保留关联对象，原始block索引保留，未附完整contig分型遍历索引；不能将未收录对象视为不存在或用于重跑检测。原始VCF头日期为20261102，来源为20261103区域验证保存包。软件仍为1.3.0，元数据保留来源配置及实现哈希。
-
-Run from the repository root / 从仓库根目录运行：
-
-~~~bash
-asmSV-cpx --vcf examples/csv/data/calls.vcf \
-  --scope csv --out-prefix /tmp/asmsv-csv-demo/calls.csv
-
+```bash
+asmSV-cpx --vcf examples/csv/data/calls.vcf --scope csv --out-prefix plots/calls
 python examples/csv/inspect_csv.py --vcf examples/csv/data/calls.vcf \
   --event EVENT.47c90f8bd1c8324ff795918f
-
 python examples/csv/inspect_csv.py --vcf examples/csv/data/calls.vcf \
   --region REGION.440fcc21c1282d2a732619c3
-~~~
+```
 
-Expected export: five broad CSV reports, versus three with `--scope cpx`. The region is not a CSV report. Generated HTML/JSONL/VERIX files are written outside the source fixtures; use a new prefix or `--force` to repeat export.
-
-预期广义CSV导出5个，CPX-only为3个；区域不计作CSV。派生文件写到源摘录之外，重复导出时请换前缀或使用`--force`。
+The CSV scope returns five records and the CPX-only scope returns three. The region is separate. For a current example of a main-VCF CRR linked to the default rearrangement file and BED, see the [1.8.5.dev1 CRR walkthrough](../../docs/CRR_EXAMPLE.md).

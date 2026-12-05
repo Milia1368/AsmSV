@@ -14,6 +14,7 @@ DP_EXCESS_OVERLAP_START = 10000
 DP_REFERENCE_RATE = 0.1
 DP_REFERENCE_CAP = 500.0
 DP_WEAK_TRA_PREMIUM_RATIO = 0.2
+OVERLAP_RECOVERY = 'inv-only'
 
 
 def fixed_policy():
@@ -25,4 +26,7 @@ def fixed_policy():
         structural_unit='structural_gap_min',admission='known_legal_positive_reward',
         overlap='local_max',topology='additive',TRA_surcharge='information',
         alignment_support='cigar_first_match_equivalent_reward_v1',
-        exact_linear_base_budget=2000000,sparse_seed_point_budget=20000,sparse_seed_mask=127)
+        exact_linear_base_budget=2000000,sparse_seed_point_budget=20000,sparse_seed_mask=127,
+        anchored_source_identity=0.8,anchored_source_reciprocal_coverage=0.8,
+        cross_chromosome_overlap='local_aq_with_private_flanks',overlap_recovery=OVERLAP_RECOVERY,overlap_recovered_cpx_filter='PASS',
+        open_inversion_recovery='selected_path_closed_frames')

@@ -1,5 +1,6 @@
 """Standalone unresolved-region JSONL and BED projections, without SV counting."""
 from collections import Counter, defaultdict
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,7 @@ def _regions(structure_dir, region_source):
             yield from json.loads(path.read_text()).get('regions', [])
 
 
-def write_regions(structure_dir, record_maps, output, aliases, contig_lengths, mask_applied=False, record_links=None, region_source=None):
+def write_regions(structure_dir, record_maps, output, aliases, contig_lengths, mask_applied=False, record_links=None, region_source=None, detailed=True):
     """Write one region per incomplete context; do not merge haplotypes or loci.
 
     Exact (view, record_id) references describe only records actually written.
@@ -48,8 +49,8 @@ def write_regions(structure_dir, record_maps, output, aliases, contig_lengths, m
         bed_port_projection='[cut,cut+1), or [length-1,length) at chromosome end',
         vcf_record_links='Exact view and record_id pairs; no record is implied when empty')
     try:
-        with temporary[0].open('w') as stream:
-            stream.write(json.dumps(metadata, sort_keys=True)+'\n')
+        with (temporary[0].open('w') if detailed else nullcontext()) as stream:
+            if stream:stream.write(json.dumps(metadata, sort_keys=True)+'\n')
             for original in _regions(structure_dir, region_source):
                 region = dict(original)
                 references = links.pop(region['region_id'], [])
@@ -74,7 +75,7 @@ def write_regions(structure_dir, record_maps, output, aliases, contig_lengths, m
                               interval['role'], region['haplotype'], quote(region['query_name'], safe=''),
                               region['resolution'], ','.join(region['labels']), ','.join(region['reasons']))
                     bed_rows.append(values)
-                stream.write(json.dumps(region, ensure_ascii=False, sort_keys=True, allow_nan=False)+'\n')
+                if stream:stream.write(json.dumps(region, ensure_ascii=False, sort_keys=True, allow_nan=False)+'\n')
             if links:
                 raise ValueError('VCF records reference absent unresolved regions: '+','.join(sorted(links)))
         with temporary[1].open('w') as stream:
@@ -82,9 +83,9 @@ def write_regions(structure_dir, record_maps, output, aliases, contig_lengths, m
             for row in sorted(set(bed_rows), key=lambda row: (row[0], row[1], row[2], row[3], row[6])):
                 stream.write('\t'.join(map(str, row))+'\n')
         for source, destination in zip(temporary, (target, bed)):
-            os.replace(source, destination)
+            if source.exists():os.replace(source, destination)
     finally:
         for path in temporary:
             if path.exists():
                 path.unlink()
-    return dict(jsonl=str(target), bed=str(bed), counts=dict(summary), reasons=dict(sorted(reasons.items())))
+    return dict(jsonl=str(target) if detailed else None, bed=str(bed), counts=dict(summary), reasons=dict(sorted(reasons.items())))

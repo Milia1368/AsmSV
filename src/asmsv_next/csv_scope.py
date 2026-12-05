@@ -13,11 +13,13 @@ def composite_class(info):
     parts=str(info.get('CPX_COMPONENTS','')).split(',')
     sources=[v for v in str(info.get('CPX_INTERVALS','')).split(',')
              if v.startswith(('DUP_','INS_'))]
+    edits=any(str(info.get(k,'0')).isdigit() and int(info.get(k,0))>0
+              for k in ('EDIT_INS_LEN','EDIT_DEL_LEN','INS_LEN','DEL_LEN'))
     if frame=='MULTISOURCE' or info.get('INS_ORIGIN')=='TEMPLATED' and len(sources)>=2:
         return 'MULTISOURCE_INSERTION'
-    if frame=='INV' or 'INV' in parts and any(p in ('INS','DEL','DELINS') for p in parts):
+    if frame=='INV' or 'INV' in parts and (edits or any(p in ('INS','DEL','DELINS') for p in parts)):
         return 'INV_WITH_EDITS'
-    if frame=='DUP' or len(sources)==1 and sources[0].startswith('DUP_') and any(p in ('INS','DEL','DELINS') for p in parts):
+    if frame=='DUP' or len(sources)==1 and sources[0].startswith('DUP_') and (edits or any(p in ('INS','DEL','DELINS') for p in parts)):
         return 'DUP_WITH_EDITS'
     return 'COMPOSITE'
 

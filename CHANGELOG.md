@@ -1,35 +1,64 @@
 # Release changes
 
-## 1.4.0.dev0 — terminology and region-label follow-up, 2026-11-07
+## 1.8.5.dev1 (development)
 
-- Remove the optional CRR region label and its summary counter. Retain unresolved-region boundaries, selected-path segments, junctions, reasons and REGION_ID links. Do not relabel unresolved regions as CPX.
-- Clarify the bilingual methods and algorithm descriptions, including retained-source coverage, tandem duplication, local sequence comparison and unresolved-region reporting. State which terms and thresholds are caller-specific.
+- In repetitive gaps between backbone alignments, check for a single insertion or deletion accompanied by at most one substitution. This check is enabled by default and can be disabled with `--repeat-indel-rescue off`.
+- Keep alignments with distinct positional evidence during DP. Masked parents and their dependent edits are filtered consistently. BED parsing reports malformed rows, and a compressed VCF output name produces BGZF.
+- Use the following reference base to pad sequence alleles that start at the first reference base. The VCF and junction projections preserve the corresponding chromosome-end coordinates.
+- Reduce redundant work when selecting chains, matching donor losses and clustering alleles. A run locks its output prefix and records whether all views completed.
+- Group ordered branch alignments by candidate source before interpreting their intervening sequence. Check internal edits using shared anchors across inversion, duplication and templated insertion models. Record partial gap evidence separately from an accepted allele.
+- Allow independently assigned edits within either incoming segment of a closed two-source event. Component VCF records identify the edited segment in forward target order.
+- Display the source-segment index in the CSV browser and read explicit single-source intervals when exporting insertion CPX coordinates. The region inspection example works with the default VCF and BED companions.
 
-## 1.4.0.dev0 — local follow-up after e19c155, 2026-11-07
+## 1.8.5.dev0 (development)
 
-- Stop reading/storing native AS and remove normalized AQ density, unused block density and the dedicated denominator prefix column.
-- Retain CIGAR difference reconstruction, explicit evidence-availability checks, MAPQ weighting, reward floors and the complete DP objective.
-- Alignment traces retain E_effective and support statistics; native_AS, AQ_sequence, AQ_effective and summary.evaluation_length are removed. summary.has_evaluated_bases records whether evaluated evidence exists.
-- Keep schema-5 scoring keys, including the historical aq parameter group, and the stage_seconds.aq timing key for compatibility. Neither implies an AQ-density calculation.
-- Pass 194 local regression tests and four fixed-input production replays with unchanged scientific output and selected paths.
+- Check the two target flanks together for closed single-source intrachromosomal events and for two-source events with three supported joins. Distinguish retained target sequence from replacement and assign local edits to the appropriate copy.
 
-This follow-up is a local change after the published snapshot. Development tests and evaluation scripts remain on disk but are excluded from the public file tree and distributions.
+## 1.8.4 (2026-12-01)
 
-## 1.4.0.dev0 — development branch update, 2026-11-07
+- Recheck split copy-source alignments against the assembly and reference. Preserve supported edits within the added copy and exclude competing placements. Identical sequence between split alignments can also support either segment of a two-source insertion.
 
-The historical `release/asmsv-v1.3.0` branch now contains this development version. The previous 1.3.0 snapshot remains available at commit `eb64bc2`. The package and CLI report `1.4.0.dev0`; this branch update does not create a version tag or a GitHub Release.
+## 1.8.3 (2026-12-01)
 
-- Use complete EQX CIGAR directly; resolve M with synchronized MD/cs, and use NM only as an aggregate fallback.
-- Use a continuous, capped-gap evaluation length for AQ density while retaining DP rewards and the common coefficients.
-- Recover pure inversions with exact forward flanks before general sequence-search budgets. Optimize the same bounded core model without changing accepted alleles.
-- Keep all known INS sequence in ALT and content-addressed FASTA, independent of length.
-- Add independent --min-inv, optional --max-indel-size and heuristic --max-ref-gap policies. Size never relabels a local INS/DEL as a translocation.
-- Retain certified source/target joins and scoped observed-DEL/INS relations without asserting unique genome-wide origin.
-- Keep bounded allele normalization and the explicitly optional tandem-target output; evaluate representation differences separately from new detection.
-- Remove the unused full-sequence NN verifier, its dormant scoring-view API and unused VCF sequence helpers. Historical source/tests remain in local research archives.
+- Link main alleles to their emitted physical junctions in both directions. Main alleles distinguish event-specific links, regional observations and allele-only evidence through `JUNCTION_SCOPE`.
+- Verify sequence-derived standalone inversion boundaries independently and report each supported adjacency in both junction views. Both mates carry the physical junction ID and the method used to locate it.
 
-Scores, output interpretation and inferred calls can differ from stable 1.3.0. Record version, source hashes, input alignment provenance and evaluation protocol.
+## 1.8.2 (2026-12-01)
 
+- Show rejected interchromosomal switches with their two alignment boundaries and rejection reason in the default rearrangement VCF. Independently corroborated ends can be reported as filtered single breakends. Extend main CRR eligibility to grouped interchromosomal switches with a target interval or port.
+- Stream both haplotypes through a shared bounded process pool, reuse native CIGAR length calculation and skip unused detailed fields in default temporary contig bundles.
+
+## 1.8.1 (2026-12-01)
+
+- Report a single supported midpoint for a locally recovered interchromosomal overlap with tied cuts. Both BND mates carry `IMPRECISE`. Detailed evidence retains the selected cut and its ambiguity status.
+
+## 1.8.0 (2026-11-30)
+
+- Check interchromosomal adjacencies independently, including locally supported ownership cuts and their paired coordinate ranges.
+- Resolve target, connector and incoming-segment edits with existing residual rules. Compare independently localized donor loss and incoming DNA using bounded, orientation-aware full-length similarity.
+- Write rearrangement breakends by default. `--write-evidence` enables the full BND projection and two detailed JSONL reports. Known INS and DELINS sequences are carried by literal alleles; retire the standalone FASTA and alternate target-indel output.
+
+
+## 1.4.3
+
+- Recover eligible inversions at open backbone boundaries by checking a pair of flanking collinear alignments and both junctions on the selected path.
+- Reuse alignment evidence across the candidate and final inversion checks.
+
+## 1.4.2
+
+- Check ownership of overlapping assembly alignments in eligible inversion contexts. Record inferred boundaries and the evidence supporting each reported structure.
+- Describe the outer pattern in `CPX_TYPE`, the component inventory in `CPX_COMPONENTS` and typed intervals in `CPX_INTERVALS`.
+- Add region-level reason categories and a mapping-quality label for groups with known high MAPQ across all branch members.
+
+## 1.4.1
+
+- Retain source-group annotations and observed junction evidence for incompletely resolved regions.
+
+## 1.4.0.dev0
+
+- Give companion records view-specific IDs. Main event IDs, parent links and within-file mate IDs are available for cross-referencing.
+- Annotate incompletely resolved regions and retain their source groups, observed connections and unassigned sequence.
+- Use reconstructed alignment evidence and mapping quality to score candidate paths across supported aligners.
 
 ## 1.3.0 maintenance update — 2026-11-03
 
