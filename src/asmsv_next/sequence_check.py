@@ -102,6 +102,11 @@ def unique_chain(query, reference, k=16, max_blocks=1000):
 
 def _chain_blocks(blocks,k,max_blocks):
     if len(blocks)>max_blocks:return [],'SEED_BUDGET'
+    # Each positive block contributes its full length on this path. Skipping
+    # any block would strictly reduce the DP score; no predecessor ties exist.
+    if blocks and all(b[1] - b[0] >= max(1, k) and b[3] - b[2] == b[1] - b[0] for b in blocks) and all(
+            left[1] <= right[0] and left[3] <= right[2] for left, right in zip(blocks, blocks[1:])):
+        return [list(block) for block in blocks], 'OK'
     scores=[];parents=[];trims=[]
     for j,b in enumerate(blocks):
         best=b[1]-b[0];parent=-1;trim=0
@@ -159,8 +164,9 @@ def sparse_unique_chain(query,reference,k=16,max_blocks=1000,*,return_blocks=Fal
             blocks.append([a,s,b,t]);covered=s
             if len(blocks)>max_blocks:return [],'SEED_BUDGET'
     if not blocks:return [],'SEED_BUDGET'
-    chain,status=_chain_blocks(sorted(blocks),k,max_blocks)
-    return (chain,status,sorted(blocks)) if return_blocks else (chain,status)
+    blocks.sort()
+    chain,status=_chain_blocks(blocks,k,max_blocks)
+    return (chain,status,blocks) if return_blocks else (chain,status)
 
 
 def exact_filler(query, reference, side, k=16):
@@ -270,7 +276,7 @@ def check_sequence(query, reference, *, k=16, max_bases=20000, max_blocks=1000,
     if reference.strip('ACGT'):return SequenceCheck('REFERENCE_GAP',issues=['REFERENCE_GAP'])
     if query==reference:
         return SequenceCheck('HOMOLOGY_RESTORED',homologies=[[0,len(query),0,len(reference)]])
-    if len(query)>=k and query==reverse_complement(reference):
+    if len(query) == len(reference) and len(query)>=k and query==reverse_complement(reference):
         return SequenceCheck('EXACT_INV',changes=[dict(type='INV',query=[0,len(query)],reference=[0,len(reference)])])
     sparse=len(query)+len(reference)>max_bases
     if sparse:
@@ -303,7 +309,7 @@ def check_sequence(query, reference, *, k=16, max_bases=20000, max_blocks=1000,
             if qe>qs or re>rs:
                 q,r=query[qs:qe],reference[rs:re]
                 if q==r:pass
-                elif len(q)>=k and q==reverse_complement(r):
+                elif len(q) == len(r) and len(q)>=k and q==reverse_complement(r):
                     changes.append(dict(type='INV',query=[qs,qe],reference=[rs,re]))
                 elif len(q)>=min_gap and len(r)>=min_gap:
                     if sparse and len(q)+len(r)>max_bases:issues.append('LARGE_RESIDUAL_BUDGET')

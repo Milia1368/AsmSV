@@ -286,12 +286,38 @@ class Detector:
         else:
             a=SimpleNamespace(qs=q0-1,qe=q0,ref_name=chrom,ref_start=r0,ref_end=r0+1,strand=strand)
             b=SimpleNamespace(qs=q1,qe=q1+1,ref_name=chrom,ref_start=r1-1,ref_end=r1,strand=strand)
-        c=self.kernel(a,b,chrom,strand,label,isbackbone=False)
+        c=self.fallback_gap(a,b,chrom,strand,label,context)
         answer=None
         if c:
             answer=self.atom(c,(min(q0,q1),max(q0,q1)),[[min(r0,r1),max(r0,r1)]],
                 [['GAP',q0,q1,r0,r1,strand]],context=context,explained=explained)
         self.gap_cache[key]=answer;return answer
+
+    def fallback_gap(self, a, b, chrom, strand, label, context):
+        call = self.kernel(a, b, chrom, strand, label, isbackbone=False)
+        if call is None or call.type not in ('INS', 'DEL') or self.reference is None:
+            return call
+        qs, qe = a.qe, b.qs
+        rs, re = sorted((exit_port(a), entry(b)))
+        signed_ref_gap = (entry(b)-exit_port(a)) * (1 if strand == '+' else -1)
+        if qe < qs or signed_ref_gap < 0:
+            context['issues'].append('BOUNDARY_OVERLAP')
+            return None
+        if qe == qs or re == rs:
+            return call
+        # An accepted two-sided gap consumes both intervals. A net-length
+        # slice alone drops query filler or invents a shorter target loss.
+        sequence = self.sequence[qs:qe].upper()
+        target = self.refseq(chrom, rs, re)
+        if len(sequence) != qe-qs or sequence.strip('ACGT') or target is None or target.strip('ACGT'):
+            context['issues'].append('REPLACEMENT_SEQUENCE_UNAVAILABLE')
+            return None
+        inserted = sequence if strand == '+' else reverse_complement(sequence)
+        info = dict(call.info, SEQ=inserted, INS_LEN=qe-qs, DEL_LEN=re-rs, NET_LEN=(qe-qs)-(re-rs))
+        replacement = SVCandidate('DELINS', chrom, rs, abs(info['NET_LEN']), self.name, info, end=re)
+        replacement.q_start, replacement.q_end = qs, qe
+        replacement.reference_gap = (rs, re)
+        return replacement
 
     def exact_linear_gap(self,q0,q1,chrom,r0,r1,strand,context):
         """Resolve the complete residual before using a net-length heuristic."""
@@ -340,6 +366,13 @@ class Detector:
     def sequence_gap(self,q0,q1,chrom,u0,u1,sigma,context):
         """Consume one query-oriented residual. Return atoms and completeness."""
         if q1<q0 or u1<u0:
+            if max(q1-q0,u1-u0) >= SVConfig.MIN_SV_SIZE:
+                strand = '+' if sigma == 1 else '-'
+                atom, handled = self.padded_linear_gap(q0,q1,chrom,sigma*u0,sigma*u1,strand,context)
+                if atom:
+                    return [atom], True
+                context['issues'].append('BOUNDARY_OVERLAP')
+                return [], False
             if max(q0-q1,u0-u1)<SVConfig.MIN_SV_SIZE:return [],True
             context['issues'].append('BOUNDARY_OVERLAP');return [],False
         strand='+' if sigma==1 else '-';r0,r1=sigma*u0,sigma*u1
@@ -516,7 +549,7 @@ class Detector:
                 self.scan_once(left);self.scan_once(right)
                 return
         # Use the actual original blocks for the original tandem overlap guard.
-        c=self.kernel(a,b,a.ref_name,a.strand,'backbone',isbackbone=False)
+        c=self.fallback_gap(a,b,a.ref_name,a.strand,'backbone',context)
         if c:
             atom=self.atom(c,(min(a.qe,b.qs),max(a.qe,b.qs)),
                 [[min(exit_port(a),entry(b)),max(exit_port(a),entry(b))]],
@@ -527,6 +560,7 @@ class Detector:
             if b.qs-a.qe>=SVConfig.GAP_TOLERANCE and sigma*(entry(b)-exit_port(a))>=SVConfig.GAP_TOLERANCE:
                 _,complete=self.sequence_gap(a.qe,b.qs,a.ref_name,sigma*exit_port(a),sigma*entry(b),sigma,context)
                 if not context.get('event_id'):context.update(resolution='RESOLVED' if complete else 'PARTIAL',decomposition='SEPARABLE' if len(context['atom_ids'])>1 else 'UNDETERMINED')
+            elif context['issues']:context['resolution']='PARTIAL'
             else:context.update(resolution='RESOLVED',decomposition='SINGLE',frame='COLLINEAR_NO_CALL')
         else:context['issues'].append('INCOMPATIBLE_BACKBONE')
         self.scan_once(left);self.scan_once(right)
@@ -548,7 +582,10 @@ class Detector:
         """
         a,b=self.chain[left],self.chain[right];sigma=1 if a.strand=='+' else -1
         q0,q1=a.qe,b.qs;u0,u1=sigma*exit_port(a),sigma*entry(b)
-        if q1<=q0 or u1<=u0:return False
+        # Equal padding preserves the length difference. An exact inversion
+        # without internal edits cannot span unequal query/reference gaps.
+        if q1 <= q0 or q1 - q0 != u1 - u0:
+            return False
         pad=self.k-1
         if (q0-pad<a.qs or q1+pad>b.qe or
                 union_length((s,e) for s,e,_,_ in mapped_parts(a,(q0-pad,q0),exact=True))!=pad or

@@ -1,13 +1,51 @@
 """Exact allele-equivalence transformations; no truth coordinates are used."""
 from copy import copy
 import hashlib
-from asmsv_next.sequence_check import reverse_complement
+from asmsv_next.sequence_check import common_prefix, reverse_complement
 
 
 def clone_candidate(candidate):
     result=copy(candidate);result.info=candidate.info.copy()
     result.sources=set(candidate.sources);result.read_names=set(candidate.read_names)
     result.format_data=candidate.format_data.copy()
+    return result
+
+
+def reported_replacements(calls, reference, minimum):
+    """Classify observed replacements at SV scale, keeping the literal target allele."""
+    result = []
+    for call in calls:
+        if call.type != 'DELINS':
+            result.append(call)
+            continue
+        inserted = call.info.get('SEQ', '').upper()
+        deleted = reference.fetch(call.chrom, call.pos, call.end).upper()
+        if (not inserted or not deleted or len(deleted) != call.end-call.pos
+                or inserted.strip('ACGT') or deleted.strip('ACGT')):
+            result.append(call)
+            continue
+        left = common_prefix(inserted, deleted)
+        right = common_prefix(inserted[left:][::-1], deleted[left:][::-1])
+        ni, nd = len(inserted)-left-right, len(deleted)-left-right
+        if max(ni, nd) < minimum:
+            continue
+        if min(ni, nd) >= minimum and not (left or right):
+            result.append(call)
+            continue
+        allele = clone_candidate(call)
+        allele.pos += left
+        allele.end -= right
+        allele.sv_len = abs(ni-nd)
+        allele.type = allele.raw_type = 'DELINS' if min(ni, nd) >= minimum else 'INS' if ni > nd else 'DEL'
+        allele.info.update(SEQ=inserted[left:left+ni], INS_LEN=ni, DEL_LEN=nd, NET_LEN=ni-nd)
+        if 'TARGET_POS' in allele.info:
+            allele.info['TARGET_POS'] = allele.pos
+        if ni and nd and allele.type != 'DELINS':
+            allele.info['ALLELE_MODEL'] = 'REPLACEMENT'
+        if not (ni and nd):
+            for field in ('INS_LEN','DEL_LEN','NET_LEN'):
+                allele.info.pop(field, None)
+        result.append(allele)
     return result
 
 

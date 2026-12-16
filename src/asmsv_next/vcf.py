@@ -11,6 +11,7 @@ from collections import defaultdict
 from asmsv_next import __version__
 from asmsv_next.structures import SVCandidate
 from asmsv_next.config import SVConfig
+from asmsv_next.constants import INV_JUNCTION_FILTER
 from asmsv_next.vcf_annotations import (compact_record,header_definitions,record_evidence,
     scope_record_ids,RECORD_ID_POLICY,OUTPUT_VIEWS,ANNOTATION_SCHEMA)
 logger = logging.getLogger(__name__)
@@ -137,6 +138,8 @@ def _write_vcf_body(sv_list, output_path, header_contigs, fasta,view='main',info
                 ('RESOLUTION',1,'String','RESOLVED PARTIAL or UNRESOLVED'),
                 ('OVERLAP_RESOLUTION',1,'String','Overlap-boundary inference method; LOCAL_AQ uses only shared overlap scores'),
                 ('BOUNDARY_STATUS',1,'String','INFERRED: boundaries assigned by overlap recovery; independent of call FILTER'),
+                ('TARGET_ANCHOR_DELTA',1,'Integer','Signed original target anchor gap in assembly order before exact target allele normalization; negative values indicate overlapping reference anchors'),
+                ('ALLELE_MODEL',1,'String','REPLACEMENT indicates a literal replacement with only one side at or above min-sv; INS_LEN and DEL_LEN describe both sides'),
                 ('PARTIAL_REASON','.', 'String','Reason for PARTIAL; OVERLAP_BOUNDARY_INFERRED denotes a structure dependent on inferred overlap ownership'),
                 ('OVERLAP_QUERY_BP',1,'Integer','Sum of original query overlaps in the recovered context'),
                 ('OVERLAP_REF_BP',1,'Integer','Sum of reference interval overlaps for the same adjacent block pairs'),
@@ -165,7 +168,8 @@ def _write_vcf_body(sv_list, output_path, header_contigs, fasta,view='main',info
                 ('NET_LEN',1,'Integer','Signed sequence length change'),
                 ('SOURCE_SEARCH_SCOPE',1,'String','OFF ADJACENT LOCAL or SELECTED_PATH; does not establish whole-genome source uniqueness'),
                 ('SOURCE_ISSUE',1,'String','Unresolved source annotation reason'),
-                ('RECHECK_METHOD',1,'String','EXACT KMER EXACT_INVERSE EXACT_SEPARATOR or optional WFA'),
+                ('RECHECK_METHOD',1,'String','Sequence recheck method including LOCAL_BIDIRECTIONAL_ALIGNMENT for a filtered INV observation'),
+                ('SUPPORT_HAPLOTYPE',1,'String','Input assembly haplotype supporting the local inversion observation; dosage unassessed'),
                 ('JUNCTION_SCOPE',1,'String','Main allele evidence in the default rearrangement VCF: EVENT, REGION_ONLY or ALLELE_ONLY'),
                 ('EVENT_JUNCTIONS','.','String','JUNCTION_ID values of emitted paired rearrangement breakends directly attributable to this main allele'),
                 ('JUNCTION_ID',1,'String','One physical adjacency; BND mates share this identifier')])
@@ -183,6 +187,8 @@ def _write_vcf_body(sv_list, output_path, header_contigs, fasta,view='main',info
                 ('CRR_TYPES','.','String','Candidate signals: TRA:INTER source chromosome differs from target, TRA:INTRA source outside target interval on the same chromosome, INV reversed source, DUP reference revisit, INS or DEL gap imbalance, SOURCE_PATH unclassified; not confirmed event types'),
                 ('CRR_GROUPS','.','String','Ordered candidate source groups as chrom:start-end:strand:types; 1-based inclusive outer bounds; internal gaps retained in regions JSONL'),
                 ('CRR_JUNCTIONS','.','String','Certified OBSERVED junction IDs in companion regions.jsonl; BND VCF IDs are listed there separately'),
+                ('CRR_INV_CORE',1,'String','Candidate reversed interval as chrom:start-end (1-based inclusive); the region POS/END describe the original observation'),
+                ('CRR_INV_BASIS',1,'String','CLIPPED_PATH_SOURCE_UNRESOLVED: localized reversed member intersects the target with ambiguous flank origin; LOCAL_SEQUENCE_SOURCE_UNTESTED: assembly gap favors local reverse orientation; neither establishes allele genotype or copy origin'),
                 ('CRR_STATUS',1,'String','HIGH_QUALITY_ALIGNMENTS only when every branch MEMBER block has known MAPQ >=59; MAPQ 255 is unknown; not structural validation'),
                 ('CRR_BRANCH_MIN_MAPQ',1,'Integer','Minimum MAPQ of all branch MEMBER blocks; absent if empty or any MAPQ is unknown; excludes target anchors'),
                 ('CRR_REASON_CATEGORIES','.','String','Broad unresolved-evidence categories shared with region annotations'),
@@ -195,7 +201,7 @@ def _write_vcf_body(sv_list, output_path, header_contigs, fasta,view='main',info
                 ('CRR_HAPLOTYPE',1,'String','Input haplotype of the region observation; not a genotype')])
             info_defs.extend([('QUERY_START',1,'Integer','0-based assembly support start'),('QUERY_END',1,'Integer','0-based exclusive assembly support end')])
             info_defs=[item for item in info_defs if item[0] not in ('SEQ','SEQID','SEQLEN','SEQFILE','SEQSHA256')]
-            info_defs.extend([('SOURCE_SIMILARITY',1,'Float','Global edit similarity of incoming sequence and independently observed donor loss'),('IMPRECISE',0,'Flag','At least one observation supports multiple equally scoring interchromosomal cuts; both breakends use the same representative assembly cut'),
+            info_defs.extend([('SOURCE_SIMILARITY',1,'Float','Global edit similarity of incoming sequence and independently observed donor loss'),('IMPRECISE',0,'Flag','Breakpoints are uncertain: tied interchromosomal cuts or unverified junctions of a local inversion candidate'),
                               ('BOUNDARY_METHOD',1,'String','Evidence supporting this adjacency'),
                               ('SWITCH_LOCI',2,'String','Flanking alignment boundaries in assembly order as chrom:1-based-base:R/L; R/L denotes the right/left edge of the retained reference segment; adjacency unverified'),
                               ('SWITCH_REASON',1,'String','Reason a selected-path interchromosomal transition could not establish a paired junction'),
@@ -210,6 +216,7 @@ def _write_vcf_body(sv_list, output_path, header_contigs, fasta,view='main',info
             for (fid, fdesc) in filter_defs:
                 f.write(f'##FILTER=<ID={fid},Description="{fdesc}">\n')
             f.write('##FILTER=<ID=PARTIAL,Description="Incomplete structure or dependence on inferred overlap boundaries; see PARTIAL_REASON and linked structural evidence">\n')
+            f.write(f'##FILTER=<ID={INV_JUNCTION_FILTER},Description="Local sequence favors inversion; the two allele junctions have not been independently established">\n')
             f.write('##FILTER=<ID=UNVERIFIED_SWITCH,Description="Selected alignments switch chromosome; neither breakend independently established; no asserted adjacency">\n')
             f.write('##FILTER=<ID=SINGLE_BREAKEND,Description="Local breakend corroborated by another assembly contig; mate for this observation unknown">\n')
             f.write('##FILTER=<ID=CRR,Description="Candidate rearrangement region from loose source grouping; annotation only; excluded from independent variant counts">\n')

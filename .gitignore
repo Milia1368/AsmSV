@@ -27,6 +27,7 @@ origin.json
 # Public documentation is an explicit allowlist.
 /docs/*
 !/docs/USAGE.md
+!/docs/STRUCTURAL_CALLING_1.8.6_ZH.md
 !/docs/OUTPUT_FORMAT.md
 !/docs/CSV_EXAMPLES_EN.md
 !/docs/CSV_EXAMPLES_ZH.md

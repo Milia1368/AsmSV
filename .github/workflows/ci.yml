@@ -13,12 +13,50 @@ jobs:
         python: ['3.10', '3.12']
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install .
-      - run: asmSV --help
-      - run: asmSV-cpx --help
-      - run: python examples/make_toy_inputs.py --output /tmp/asmsv-toy
-      - run: asmSV --aligner minimap2 --bam1 /tmp/asmsv-toy/hap1.bam --bam2 /tmp/asmsv-toy/hap2.bam --ref /tmp/asmsv-toy/reference.fa -t 2 -o /tmp/asmsv-toy/results.vcf
+      - run: asmSV --version && asmSV --help && asmSV-cpx --help
+      - name: Compare calls using BAM sequences and indexed assembly FASTAs
+        run: |
+          python examples/make_toy_inputs.py --output toy
+          cd toy
+          args=(--aligner minimap2 --ref reference.fa --bam1 hap1.bam --bam2 hap2.bam --sample SAMPLE)
+          asmSV "${args[@]}" -o calls.vcf
+          asmSV "${args[@]}" --query-fasta1 hap1.fa --query-fasta2 hap2.fa -o fasta.vcf
+          python - <<'PY'
+          from pathlib import Path
+          import pysam
+          with pysam.VariantFile("calls.vcf") as calls:
+              assert sorted((r.info["SVTYPE"], r.info["SVLEN"]) for r in calls) == [("DEL", -200), ("INS", 60)]
+          def records(name):
+              return [s for s in Path(name).read_text().splitlines() if not s.startswith("#")]
+          for suffix in ("", ".components.vcf", ".indels.vcf", ".rearrangement_junctions.vcf", ".regions.bed"):
+              assert records("calls.vcf" + suffix) == records("fasta.vcf" + suffix), suffix
+          PY
       - run: python -m pip wheel . --no-deps --wheel-dir /tmp/wheels
+
+  release:
+    if: github.repository == 'Milia1368/AsmSV' && github.event_name == 'push' && github.ref == 'refs/tags/v1.8.6'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the verified 1.8.6 tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          gh api "repos/$repo/contents/CHANGELOG.md?ref=$GITHUB_REF_NAME" \
+            -H 'Accept: application/vnd.github.raw+json' > changelog.md
+          awk '/^## / {if (found) exit; found = ($2 == "1.8.6"); next} found' changelog.md > notes.md
+          test -s notes.md
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$repo" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$repo" --verify-tag \
+              --title "AsmSV 1.8.6" --notes-file notes.md
+          fi

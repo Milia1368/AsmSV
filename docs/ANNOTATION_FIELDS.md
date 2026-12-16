@@ -7,11 +7,24 @@ This reference groups fields by the biological question they answer. The header 
 | Fields | Interpretation |
 | --- | --- |
 | `SVTYPE`, `END`, `SVLEN` | Basic type, reference extent and type-dependent signed length. A DEL has negative SVLEN. For DELINS the net length can be zero. |
-| `INS_LEN`, `DEL_LEN` | Inserted and deleted base counts for a replacement. Compare both to characterize a DELINS. |
+| `INS_LEN`, `DEL_LEN` | Inserted and deleted lengths of a replacement. Their difference gives the net change. |
+| `ALLELE_MODEL=REPLACEMENT` | Both sequences change, but only one length reaches `--min-sv`. The qualifying side determines `SVTYPE=INS` or `DEL`. [Examples](OUTPUT_FORMAT.md#sequence-resolved-replacements) |
 | `RIGHT_PADDED` | The allele starts at reference cut zero and uses a following reference base as padding. Remove the final base from REF and ALT to recover the edit. |
 | `EDIT_INS_LEN`, `EDIT_DEL_LEN`, `INV_SPAN` | Accompanying edits and inversion span on structural records. A deletion inside an inverted segment does not describe the length of the entire inversion. |
 | `REF`, `ALT` | Known insertion DNA is written in ALT with its padding base. For a sequence-resolved replacement, REF and ALT contain the reference and replacement alleles. Exclude their shared padding base when measuring lengths. Unknown alleles can remain symbolic. |
 | `RNAMES`, `RESOLUTION`, `FILTER` | Supporting assembly contigs, extent of structural interpretation, and record-level filters. `PARTIAL` can describe a supported junction in an incomplete region. `OVERSIZE` retains the allele type. |
+
+## Fields on a filtered local inversion
+
+| Field | Meaning in the main VCF (minimal and full) |
+| --- | --- |
+| `FILTER=INV_JUNCTIONS_UNVERIFIED` | The core favors a local inversion. The two predicted allele junctions remain unverified as a pair. |
+| `IMPRECISE` | The anchors bound the affected interval. The exact molecular cuts remain uncertain. |
+| `RECHECK_METHOD=LOCAL_BIDIRECTIONAL_ALIGNMENT` | The caller compared the assembly interval against both orientations of its local reference. |
+| `SUPPORT_HAPLOTYPE` | One input assembly haplotype per observation (Number=1, Type=String). Diploid GT is missing. |
+| `REGION_ID` | Join key for BED and optional region JSONL. The VCF row uses `INV.<region digest>`; the diagnostic object uses `REGION.<region digest>`. |
+
+See [filtered local inversions](OUTPUT_FORMAT.md#filtered-local-inversions) for counting and filtering guidance.
 
 ## Sources, orientation and copy retention
 
@@ -38,6 +51,17 @@ This reference groups fields by the biological question they answer. The header 
 
 For example, a DEL with `EDIT_CONTEXT=ADDED_DUPLICATE` removes bases from the **added copy**. The source coordinates tell you where the deleted sequence aligns; the original copy can remain intact. If the caller can place an edit only partially, the optional JSONL can record it as evidence without assigning it to a confirmed composite parent.
 
+### CPX types and component labels
+
+| Supported composite structure | How to read `CPX_TYPE` on the parent record |
+| --- | --- |
+| Inversion with internal or flanking edits | `insINV` and `INVins` place an insertion at the lower and higher reference boundary, respectively. `delINVdel` indicates two flanking deletions. An edit confined to the inverted segment leaves the label `INV`. |
+| Duplication with an edit in the added copy or at its junction | `insDUP` and `DUPins` identify a localized tandem-copy junction insertion. A deletion confined to the added copy leaves the label `DUP` and contributes a `DEL` to `CPX_COMPONENTS`. |
+| Single-source insertion with associated edits in the incoming segment, at a junction or at the target | `TEMPLATED_INSERTION` and `INTERCHROMOSOMAL_INSERTION` identify same-chromosome and cross-chromosome source insertions, respectively. The component's `EDIT_CONTEXT` locates the accompanying edit. |
+| Two source segments inserted successively at one target, with different source chromosomes or orientations | The parent has `CPX_TYPE=COMPLEX`. Read `CPX_INTERVALS` for the source intervals. `COMPLEX` can also describe other CPX alleles that lack a shorter structural label. |
+
+For example, a 300 bp segment from another chromosome inserted with an additional 40 bp at the junction has `CPX_TYPE=INTERCHROMOSOMAL_INSERTION` and `CPX_COMPONENTS=INS,INS`. The first entry represents the incoming segment. The second represents the extra 40 bp, recorded in `.components.vcf` with `EDIT_CONTEXT=SOURCE_JUNCTION`. [Cross-chromosome records and junctions](OUTPUT_FORMAT.md#interchromosomal-rearrangements)
+
 ## Genotypes
 
 | Fields or values | Interpretation |
@@ -56,9 +80,11 @@ For example, a DEL with `EDIT_CONTEXT=ADDED_DUPLICATE` removes bases from the **
 | `SWITCH_LOCI`, `SWITCH_REASON` | Both alignment boundaries of a filtered switch and the failed check. VCF POS indexes only the local chromosome. |
 | `REGION_ID`, `CRR_HAPLOTYPE`, `QUERY_START`, `QUERY_END` | Region key, input haplotype and 0-based half-open assembly span. The BED can have several reference projections for this key. |
 | `CRR_GROUPS`, `CRR_TYPES` | Each source group is written as `chrom:start-end:strand:types` in contig order. Bounds enclose the group and may include gaps. The overall signal list can include TRA:INTER, TRA:INTRA, INV, DUP, INS, DEL and SOURCE_PATH. |
-| `CRR_REASON_CATEGORIES`, `CRR_REASONS` | Broad evidence limitations and the particular checks that failed. Several can apply to one region. |
+| `CRR_REASON_CATEGORIES`, `CRR_REASONS` | The specific reasons are available in both profiles. The broad categories are derived from them and appear in full INFO. Several can apply to one region. |
 | `CRR_BRANCH_MIN_MAPQ`, `CRR_STATUS` | Minimum MAPQ across branch members, available when all members have known scores. HIGH_QUALITY_ALIGNMENTS requires every member to have MAPQ ≥59 (255 is unknown). This qualifies their mapping scores, independently of the regional structure. |
 | `CRR_JUNCTIONS` | Identifiers of OBSERVED connections in the region JSONL (`JUNC.…`). To find BND records use the region key or actual record links; VCF `JUNCTION_ID` uses a different identifier. |
+| `CRR_INV_CORE` | Candidate reverse-oriented reference segment, `chrom:start-end`, 1-based inclusive. `POS/END` delimit the original region. |
+| `CRR_INV_BASIS` | `CLIPPED_PATH_SOURCE_UNRESOLVED` indicates a reversed member intersecting the target after query overlap clipping, with ambiguous flank origin. `LOCAL_SEQUENCE_SOURCE_UNTESTED` indicates a long gap between two anchors whose assembly sequence favors the reverse orientation of the local reference. Both values describe candidate regions with missing allele genotype. |
 | `CRR_BASIS`, `CRR_BOUNDARY`, `CRR_MIN_MAPQ` | Evidence behind a summary, boundary review status and, where applicable, minimum MAPQ across the alignments used in conflict assessment. |
 | `CRR_TARGET_GAP_BP`, `CRR_UNASSIGNED_QUERY_BP` | Proposed signed target gap and unassigned assembly length in overlap review. Both are measurements of the candidate arrangement. |
 

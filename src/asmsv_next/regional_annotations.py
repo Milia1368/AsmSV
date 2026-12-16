@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 
+from asmsv_next.config import SVConfig
+from asmsv_next.constants import INV_JUNCTION_FILTER
 from asmsv_next.structural_detection import identifier
 from asmsv_next.structures import SVCandidate
 
@@ -123,13 +125,60 @@ def region_annotation_fields(region):
     return fields, quality
 
 
-def region_candidate(region, contig_lengths):
+def clipped_inversion_core(region, fallback):
+    """Intersection of a clipped reverse member with the interval between its anchors."""
+    if (region['resolution'] != 'PARTIAL' or not fallback
+            or fallback.get('basis') != 'QUERY_OWNERSHIP_CONFLICT'
+            or fallback.get('boundary_status') != 'LOCALIZED'
+            or fallback.get('applied_to_detection') is not False
+            or fallback.get('reason') != 'EXISTING_TEMPLATE_REJECTED'
+            or fallback.get('template_issues') != ['TARGET_REPLACEMENT_WITH_SOURCE_PATH']
+            or fallback.get('unassigned_query_bp') != 0):
+        return None
+    path = fallback.get('proposed_path', [])
+    if [o['role'] for o in path] != ['LEFT_ANCHOR', 'MEMBER', 'RIGHT_ANCHOR']:
+        return None
+    if any(o.get('mapq') is None or not 59 <= o['mapq'] < 255 or o['query'][0] >= o['query'][1]
+           for o in path):
+        return None
+    if any(a['query'][1] != b['query'][0] for a, b in zip(path, path[1:])):
+        return None
+    left, member, right = [o['reference'] for o in path]
+    if not (left[0] == member[0] == right[0] and left[3] == right[3] != member[3]):
+        return None
+    start, end = (left[2], right[1]) if left[3] == '+' else (right[2], left[1])
+    a, b = member[1:3]
+    if not (a < start < b < end or start < a < end < b):
+        return None
+    from asmsv_next.config import SVConfig
+    core_start, core_end = max(a,start), min(b,end)
+    if core_end-core_start < SVConfig.MIN_SV_SIZE:
+        return None
+    return left[0], core_start, core_end
+
+
+def region_candidate(region, contig_lengths, include_regions=True):
+    """Emit at most one main record per observation, respecting INV size policy."""
+    local = region.get('local_inversion_candidate')
+    if local:
+        chrom, start, end = local['reference']
+        if 0 < start < end <= contig_lengths[chrom] and end - start >= SVConfig.min_inv_size():
+            hap = region['haplotype']
+            region_id = region['region_id']
+            candidate = SVCandidate('INV', chrom, start, end - start, region['query_name'],
+                dict(IMPRECISE=True, RECHECK_METHOD='LOCAL_BIDIRECTIONAL_ALIGNMENT',
+                     SUPPORT_HAPLOTYPE=hap, REGION_ID=region_id), end=end, filter_str=INV_JUNCTION_FILTER)
+            candidate.id = 'INV.' + region_id.removeprefix('REGION.')
+            candidate.sources.add(hap)
+            return candidate
+    if not include_regions:
+        return None
     fallback = region.get('overlap_attempt')
     groups = fallback['candidate_groups'] if fallback else region.get('candidate_groups', [])
     edges = [e for e in region['junctions'] if e.get('adjacency_status') == 'OBSERVED']
-    if not groups:
+    if not groups and not local:
         return None
-    switch_only = not (fallback or any(e.get('noncollinear') for e in edges))
+    switch_only = not (local or fallback or any(e.get('noncollinear') for e in edges))
     if switch_only:
         from asmsv_next.switch_evidence import interchromosomal_switches
         if next(interchromosomal_switches(region), None) is None:
@@ -146,14 +195,22 @@ def region_candidate(region, contig_lengths):
     position = min(start + 1, length)
     end = max(position, min(end, length))
     types = fallback['candidate_types'] if fallback else sorted({kind for group in groups for kind in group['candidate_types']})
+    if local:
+        types = sorted(set(types) | {'INV'})
     descriptions = []
     for group in groups:
         source, begin, stop, strand = group['reference']
         descriptions.append(f"{source}:{begin+1}-{stop}:{strand}:" + '+'.join(group['candidate_types']))
     info = dict(ROLE='REGION', REGION_ID=region['region_id'], RESOLUTION=region['resolution'],
-                CRR_TYPES=','.join(types), CRR_GROUPS=','.join(descriptions),
+                CRR_TYPES=','.join(types),
                 CRR_HAPLOTYPE=region['haplotype'], QUERY_START=region['query_span'][0],
                 QUERY_END=region['query_span'][1])
+    if descriptions:
+        info['CRR_GROUPS'] = ','.join(descriptions)
+    if local:
+        core_chrom, core_start, core_end = local['reference']
+        info.update(CRR_INV_CORE=f'{core_chrom}:{core_start+1}-{core_end}',
+                    CRR_INV_BASIS='LOCAL_SEQUENCE_SOURCE_UNTESTED')
     fields, _ = region_annotation_fields(region)
     info.update(fields)
     if switch_only:
@@ -162,6 +219,11 @@ def region_candidate(region, contig_lengths):
     if edges:
         info['CRR_JUNCTIONS'] = ','.join(sorted(e['junction_id'] for e in edges))
     if fallback:
+        core = clipped_inversion_core(region, fallback)
+        if core:
+            chrom_core, start_core, end_core = core
+            info.update(CRR_INV_CORE=f'{chrom_core}:{start_core+1}-{end_core}',
+                        CRR_INV_BASIS='CLIPPED_PATH_SOURCE_UNRESOLVED')
         info.update(CRR_BASIS=fallback['basis'], CRR_BOUNDARY=fallback['boundary_status'],
                     CRR_MIN_MAPQ=fallback['minimum_mapq'])
         if fallback['target_gap_bp'] is not None:
@@ -173,11 +235,20 @@ def region_candidate(region, contig_lengths):
     return candidate
 
 
+def unmasked_region_record(region, contigs, mask, include_regions=True):
+    record = region_candidate(region, contigs, include_regions)
+    if record is not None:
+        start = record.pos - 1 if record.type == 'REGION' else record.pos
+        if not mask.is_overlapped(record.chrom, start, record.end):
+            return record
+    return None
+
+
 def collect_region_candidates(structure_dir, contig_lengths, mask):
     records = []
     for path in sorted(Path(structure_dir).glob('*.json')):
         for region in json.loads(path.read_text()).get('regions', []):
-            candidate = region_candidate(region, contig_lengths)
-            if candidate is not None and not mask.is_overlapped(candidate.chrom, candidate.pos-1, candidate.end):
+            candidate = unmasked_region_record(region, contig_lengths, mask)
+            if candidate is not None:
                 records.append(candidate)
     return records

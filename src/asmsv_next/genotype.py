@@ -44,6 +44,8 @@ def _match_span_sv(s1: SVCandidate, s2: SVCandidate) -> bool:
     Matching logic for DEL, DUP, and INV.
     Prioritizes positional and length proximity over sequence alignment for speed.
     """
+    if s1.info.get('ALLELE_MODEL') or s2.info.get('ALLELE_MODEL'):
+        return _same_literal_replacement(s1, s2)
     if s1.type=='DUP' and (s1.info.get('TARGET_CHR') or s2.info.get('TARGET_CHR')):
         if s1.info.get('TARGET_CHR')!=s2.info.get('TARGET_CHR'):return False
         if abs(s1.info.get('TARGET_POS',-1)-s2.info.get('TARGET_POS',-1))>SVConfig.CLUSTER_POS_TOL:return False
@@ -62,6 +64,8 @@ def _match_ins_sv(s1: SVCandidate, s2: SVCandidate) -> bool:
     Matching logic for INS.
     Requires strict positional proximity and sequence similarity.
     """
+    if s1.info.get('ALLELE_MODEL') or s2.info.get('ALLELE_MODEL'):
+        return _same_literal_replacement(s1, s2)
     if s1.chrom != s2.chrom:
         return False
     if abs(s1.pos - s2.pos) > SVConfig.CLUSTER_POS_TOL:
@@ -74,6 +78,11 @@ def _match_ins_sv(s1: SVCandidate, s2: SVCandidate) -> bool:
         sim = calculate_seq_similarity(seq1, seq2)
         return sim >= SVConfig.MIN_SEQ_SIMILARITY
     return True
+
+def _same_literal_replacement(a, b):
+    return (a.info.get('ALLELE_MODEL') == b.info.get('ALLELE_MODEL') == 'REPLACEMENT'
+            and (a.chrom, a.pos, a.end, a.info['SEQ']) == (b.chrom, b.pos, b.end, b.info['SEQ']))
+
 
 def _match_bnd_tra_sv(s1: SVCandidate, s2: SVCandidate) -> bool:
     """

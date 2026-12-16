@@ -1,5 +1,13 @@
 # Release changes
 
+## 1.8.6 (2026-12-16)
+
+- For sequence-resolved replacements, trim shared ends and apply `--min-sv` separately to the inserted and deleted lengths. Mixed alleles classified as INS or DEL retain both sequences and report `ALLELE_MODEL=REPLACEMENT`, `INS_LEN` and `DEL_LEN`. `SVLEN` gives the signed net change.
+- Check small target overlaps in single-source interchromosomal insertions against the local assembly sequence. Preserve both supported junctions and recheck short overlaps next to larger sequence differences.
+- Annotate candidate inverted segments in qualifying rearrangement regions with `CRR_INV_CORE` and `CRR_INV_BASIS`. Report locally supported inversions with unverified junctions as filtered observations per haplotype, with missing diploid genotypes.
+- Update the VCF annotation schema to v11. Both INFO profiles report specific reasons for incomplete resolution. Full INFO also includes reason categories and the regional role.
+- Reduce redundant sequence comparisons and chain calculations for ordered, nonoverlapping exact alignments.
+
 ## 1.8.5.dev1 (development)
 
 - In repetitive gaps between backbone alignments, check for a single insertion or deletion accompanied by at most one substitution. This check is enabled by default and can be disabled with `--repeat-indel-rescue off`.

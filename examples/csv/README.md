@@ -25,4 +25,4 @@ python examples/csv/inspect_csv.py --vcf examples/csv/data/calls.vcf \
   --region REGION.440fcc21c1282d2a732619c3
 ```
 
-The CSV scope returns five records and the CPX-only scope returns three. The region is separate. For a current example of a main-VCF CRR linked to the default rearrangement file and BED, see the [1.8.5.dev1 CRR walkthrough](../../docs/CRR_EXAMPLE.md).
+The CSV scope returns five records and the CPX-only scope returns three. The region is separate. For an example of a main-VCF CRR linked to the default rearrangement file and BED, see the [1.8.5.dev1 CRR walkthrough](../../docs/CRR_EXAMPLE.md).

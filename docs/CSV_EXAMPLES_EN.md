@@ -1,6 +1,6 @@
 # Worked examples of complex SVs
 
-These five HG002–CHM13v2.0 alleles were reported by AsmSV **1.3.0**. The example VCF rows retain their original IDs, annotations and genotypes. Use the current browser to follow parent–component relationships; the 1.8.5.dev1 CRR example is provided separately. [中文](CSV_EXAMPLES_ZH.md) · [Data and commands](../examples/csv/README.md) · [Current CRR example](CRR_EXAMPLE.md)
+These five HG002–CHM13v2.0 alleles were reported by AsmSV **1.3.0**. The example VCF rows retain their original IDs, annotations and genotypes. Use the current browser to follow parent–component relationships. The CRR example uses AsmSV 1.8.5.dev1. [中文](CSV_EXAMPLES_ZH.md) · [Data and commands](../examples/csv/README.md) · [CRR example](CRR_EXAMPLE.md)
 
 ## Main records
 

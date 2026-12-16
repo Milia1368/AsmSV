@@ -244,6 +244,46 @@ def resolve_two_source_target(detector, context, runs, descriptions, bounds, lef
             atom.candidate.info['ALLELE_CONTEXT']='ADDED_DUPLICATE' if retained else 'INCOMING_SEGMENT'
 
 
+def exact_insertion(detector, chrom, strand, qstart, qend, oriented_start, oriented_end):
+    """Project a whole assembly interval to one pure insertion in query orientation."""
+    from asmsv_next.sequence_check import exact_flank_model
+    direction = 1 if strand == '+' else -1
+    lo, hi = sorted((direction * oriented_start, direction * oriented_end))
+    reference = detector.refseq(chrom, lo, hi, strand)
+    query = detector.sequence[qstart:qend].upper()
+    if reference is None or len(query) - len(reference) < SVConfig.MIN_SV_SIZE:
+        return None
+    model = exact_flank_model(query, reference, k=detector.k)
+    if model is None or len(model.changes) != 1:
+        return None
+    change = model.changes[0]
+    start, end = change['reference']
+    if change['type'] != 'GAP' or start != end:
+        return None
+    qs, qe = change['query']
+    return direction * (oriented_start + start), qstart + qs, qstart + qe
+
+
+def overlapping_target_insertion(detector, bounds, left, right, members, q0, q1, t0, t1):
+    """Require independent exact target flanks outside their shared reference bases."""
+    from asmsv_next.overlap_resolution import exact_anchor
+    from asmsv_next.structural_detection import map_port
+    overlap = t0 - t1
+    if not 0 < overlap < detector.k:
+        return None
+    pad = detector.k + overlap
+    a, b = detector.chain[left], detector.chain[right]
+    direction = 1 if a.strand == '+' else -1
+    if (q0-pad < bounds[left][0] or q1+pad > bounds[right][1]
+            or not exact_ports(detector, bounds, ((members[0], False), (members[-1], True)))
+            or not exact_anchor(a, q0-pad, q0, detector.sequence, detector.reference)
+            or not exact_anchor(b, q1, q1+pad, detector.sequence, detector.reference)
+            or map_port(a, q0-pad) != direction*(t0-pad)
+            or map_port(b, q1+pad) != direction*(t1+pad)):
+        return None
+    return exact_insertion(detector, a.ref_name, a.strand, q0-pad, q1+pad, t0-pad, t1+pad)
+
+
 def resolve(detector, context, descriptions, bounds, members, left, right, edges, *, source_edits):
     """Interpret the two target boundaries jointly for one oriented source run."""
     from asmsv_next.structural_detection import map_port
@@ -257,9 +297,22 @@ def resolve(detector, context, descriptions, bounds, members, left, right, edges
     q0,q1=bounds[left][1],bounds[right][0]
     t0,t1=(direction*map_port(block,q) for block,q in ((a,q0),(b,q1)))
     local = edges is None
-    if (not local and len(edges)!=2) or t1<t0 or any(c['imprecise'] for c in context.get('source_overlap_cuts',())):
+    if (not local and len(edges)!=2) or any(c['imprecise'] for c in context.get('source_overlap_cuts',())):
         context['issues'].append('SOURCE_BOUNDARY_UNRESOLVED')
         return
+    overlap_allele = None
+    if t1 < t0:
+        # Only try a closed, unedited foreign segment with both physical joins.
+        # The literal allele span and the observed adjacency ports are independent.
+        if (not local and chrom != a.ref_name and len(members) == 1
+                and all(e.get('adjacency_status') == 'OBSERVED' and not e.get('imprecise') for e in edges)
+                and not source_edits and not detector.cache[members[0]]
+                and (q0, q1) == tuple(first['query'])):
+            overlap_allele = overlapping_target_insertion(
+                detector, bounds, left, right, members, q0, q1, t0, t1)
+        if overlap_allele is None:
+            context['issues'].append('SOURCE_BOUNDARY_UNRESOLVED')
+            return
     outer_ports = ((left, True), (members[0], False), (members[-1], True), (right, False))
     if local and not exact_ports(detector, bounds, outer_ports):
         context['issues'].append('INSUFFICIENT_EXACT_ANCHOR')
@@ -282,7 +335,7 @@ def resolve(detector, context, descriptions, bounds, members, left, right, edges
     if max(t1-t0, ls-q0, q1-le) > SVConfig.SEED_MAX_BASES:
         context['issues'].append('TARGET_RESIDUAL_BUDGET')
         return
-    target=detector.refseq(a.ref_name,*sorted((direction*t0,direction*t1)),a.strand)
+    target='' if overlap_allele else detector.refseq(a.ref_name,*sorted((direction*t0,direction*t1)),a.strand)
     if target is None or set(target)-set('ACGT'):
         context['issues'].append('REFERENCE_GAP')
         return
@@ -391,6 +444,9 @@ def resolve(detector, context, descriptions, bounds, members, left, right, edges
                     junction_id=identifier('JUNC',context['context_id'],edge['left'],edge['right'],qpair))
     start,end=sorted((step*source0,step*source1))
     retained=detector.retained(chrom,start,end,(ls,le))
+    if overlap_allele and retained:
+        context['issues'].append('SOURCE_BOUNDARY_UNRESOLVED')
+        return
     if not detector.safe_children(children,context):
         return
     for qs,qe,u,v in separated:
@@ -420,6 +476,19 @@ def resolve(detector, context, descriptions, bounds, members, left, right, edges
     report_loss = target_loss >= minimum if local and retained else target_loss > 0
     if not children and not connectors and (not retained or report_loss):
         # The target allele can be represented directly, including replacement.
+        normalized = overlap_allele
+        if not local and not normalized and rhi > rlo:
+            start_in_query, end_in_query = sorted((direction*rlo, direction*rhi))
+            normalized = exact_insertion(detector, a.ref_name, a.strand, qlo, qhi,
+                                         start_in_query, end_in_query)
+        if normalized:
+            rlo, qlo, qhi = normalized
+            rhi = rlo
+            method = 'EXACT_PADDED_FLANKS' if overlap_allele else 'EXACT_TARGET_FLANKS'
+            info.update(TARGET_POS=rlo, TARGET_ANCHOR_DELTA=t1-t0, BOUNDARY_METHOD=method)
+            if overlap_allele:
+                context['gap_normalization'] = dict(method=method, padding=k+t0-t1,
+                    original_query=[q0,q1], original_reference=[a.ref_name,direction*t0,direction*t1,a.strand])
         kind='INS' if rlo==rhi else 'DELINS'
         atom=_allele(detector,kind,a.ref_name,rlo,rhi,qlo,qhi,a.strand,context,'SOURCE_PATH')
         atom.candidate.info.update(info,RESOLUTION='RESOLVED',TEMPLATE_COUNT=1)

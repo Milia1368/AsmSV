@@ -5,7 +5,7 @@ import time
 
 from asmsv_next.output_views import junction_candidates
 from asmsv_next.switch_evidence import SwitchEvidence
-from asmsv_next.regional_annotations import region_candidate
+from asmsv_next.regional_annotations import unmasked_region_record
 
 
 def prepare_evidence(structure_dir, aliases, contigs, mask, relocations,
@@ -37,10 +37,10 @@ def prepare_evidence(structure_dir, aliases, contigs, mask, relocations,
             for region in data.get('regions',[]):
                 regions.write(json.dumps(region,ensure_ascii=False,allow_nan=False)+'\n')
                 region_count+=1
-                if include_regions:
+                if include_regions or region.get('local_inversion_candidate'):
                     tick=time.perf_counter()
-                    candidate=region_candidate(region,contigs)
-                    if candidate is not None and not mask.is_overlapped(candidate.chrom,candidate.pos-1,candidate.end):
+                    candidate=unmasked_region_record(region,contigs,mask,include_regions)
+                    if candidate is not None:
                         records.append(candidate)
                     collection_seconds+=time.perf_counter()-tick
             if include_junctions:

@@ -1,6 +1,6 @@
 # Running AsmSV
 
-AsmSV 1.8.5.dev1 calls structural variants from two haplotype-resolved assemblies aligned to the same reference. A calling run requires four arguments. All other caller options are listed below with their defaults. Run `asmSV --help` for the command-line synopsis.
+AsmSV 1.8.6 calls structural variants from two haplotype-resolved assemblies aligned to the same reference. A calling run requires four arguments. All other caller options are listed below with their defaults. Run `asmSV --help` for the command-line synopsis.
 
 [Basic command](#basic-command) · [Directories and BAM reuse](#reuse-sorted-bams) · [Calling options](#calling-options) · [Custom scoring](#custom-scoring) · [Troubleshooting](#detailed-evidence-and-troubleshooting)
 
@@ -27,7 +27,18 @@ This writes `results.vcf` in the current directory, uses sample name `SAMPLE` an
 | `--aligner-preset` | Read the mode from BAM `@PG` when available | Declare and check the upstream alignment mode. Supported modes are `asm5`, `asm10`, `asm20` for minimap2 and Winnowmap, and `asm` for VACmap. If the mode is absent, AsmSV assumes `asm5` or, for VACmap, `asm`. Specify the actual mode if it differs from that fallback. |
 | `--preset-file` | Built-in scoring | Schema 5 JSON file overriding AsmSV's alignment scores (`aq`) or path penalties (`dp`). All upstream aligners use the same default caller scores. [Custom scoring](#custom-scoring) |
 
-One full-length BAM sequence is sufficient even if supplementary records for the same contig are hard-clipped. If no record contains the complete sequence and no assembly FASTA is supplied, AsmSV stops and names the contig. Matching BAM and FASTA sequences provide the same bases for calling. EQX CIGAR, MD or cs can locate individual sequence differences for boundary refinement. NM alone supplies counts.
+**When to supply a FASTA.** One full-length BAM sequence per contig is sufficient even if supplementary records are hard-clipped. When no record contains the complete sequence, AsmSV stops with `no complete SEQ` and names the contig. For example, if only haplotype 1 needs a FASTA, run
+
+```bash
+samtools faidx hap1.fa
+asmSV --aligner minimap2 --ref reference.fa \
+  --bam1 hap1.bam --bam2 hap2.bam --query-fasta1 hap1.fa \
+  --sample SAMPLE -o calls.vcf
+```
+
+Add `--query-fasta2 hap2.fa` after indexing `hap2.fa` if both are needed. For each supplied FASTA, AsmSV reads the contig bases from that file and uses the existing BAM alignments. Use the **same assembly used for alignment**. AsmSV checks names and lengths and samples sequence ends when available. These checks can miss differences elsewhere in a contig.
+
+AsmSV can locate individual sequence differences using the `=` and `X` CIGAR operations or the `MD` and `cs` tags. `NM` alone supplies counts.
 
 ## Reuse sorted BAMs
 
@@ -77,7 +88,7 @@ With `-o calls.vcf.gz`, the main VCF is compressed and companion VCFs retain nam
 | Option | Default | Effect |
 | --- | --- | --- |
 | `--min-mapq N` | 10 | Minimum MAPQ for an alignment to enter path selection. Range 0–254. MAPQ 255 denotes unknown mapping quality. |
-| `--min-sv BP` | 30 | Minimum positive length used by indel and structural templates. Replacement detection also evaluates the query and reference gaps. |
+| `--min-sv BP` | 30 | Minimum SV length. For sequence-resolved replacements, AsmSV checks the inserted and deleted lengths separately after trimming matching ends. [Examples](OUTPUT_FORMAT.md#sequence-resolved-replacements) |
 | `--min-inv BP` (alias `--min-inv-size`) | Follows `--min-sv` | Minimum span of a standalone inversion. Inversion-containing composite templates have their own criteria. |
 | `--gap-tol BP` | 100 | Gap tolerance for split alignments and local sequence interpretation. Lowering it allows shorter gaps on both the query and reference to enter replacement analysis. Minimum 1. |
 | `--max-ref-gap BP` | 150,000 | Reference-gap limit for the heuristic gap interpretation. Exact sequence models and CIGAR-supported indels are evaluated separately. Minimum 1. |

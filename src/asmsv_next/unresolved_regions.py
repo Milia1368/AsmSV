@@ -35,6 +35,69 @@ def reason_categories(reasons):
     return sorted(categories or {'STRUCTURE_UNRESOLVED'})
 
 
+def local_inversion_model(region, detector):
+    """Bounded orientation comparison for an unresolved gap between two exact anchors."""
+    if (region['resolution'] != 'UNRESOLVED'
+            or len(region['sequence_checks']) != 1 or region['members']['event_ids']):
+        return None
+    path = region['observed_path']
+    if [o['role'] for o in path] != ['LEFT_ANCHOR', 'RIGHT_ANCHOR']:
+        return None
+    if any(not isinstance(o.get('mapq'), int) or not 59 <= o['mapq'] < 255 for o in path):
+        return None
+    if not all(b['exact_anchor'] for b in region['boundaries'].values()):
+        return None
+    check = region['sequence_checks'][0]
+    if check['method'] != 'SPARSE_EXACT_KMER':
+        return None
+    # Retry only these sparse-check outcomes. Preserve every original diagnostic.
+    if (check['status'], tuple(region['reasons'])) not in (
+            ('SEED_ORDER_CONFLICT', ('SEED_ORDER_CONFLICT',)),
+            ('PARTIAL', ('LARGE_RESIDUAL_BUDGET',)),
+            ('PARTIAL', ('LARGE_RESIDUAL_BUDGET', 'SEED_SHARED_BUT_UNRESOLVED'))):
+        return None
+    chrom, start, end, strand = check['reference']
+    left, right = [o['reference'] for o in path]
+    qs, qe = check['query']
+    if (left[0] != chrom or right[0] != chrom or not left[3] == right[3] == strand
+            or [qs, qe] != [path[0]['query'][1], path[1]['query'][0]]):
+        return None
+    expected = [left[2], right[1]] if strand == '+' else [right[2], left[1]]
+    if [start, end] != expected:
+        return None
+
+    lengths = (qe-qs, end-start)
+    longest = max(lengths)
+    # Bound the entire comparison and require the two ends to distinguish orientation.
+    if min(lengths) < 128 or longest > 300_000 or sum(lengths) <= 40_000:
+        return None
+    budget = longest // 20
+    if abs(lengths[0] - lengths[1]) > budget:
+        return None
+    reference = detector.refseq(chrom, start, end, strand)
+    query = detector.sequence[qs:qe].upper()
+    if reference is None or query.strip('ACGT') or reference.strip('ACGT'):
+        return None
+    from asmsv_next.sequence_check import reverse_complement
+    from edlib import align
+    tips = (slice(0, 64), slice(-64, None))
+    flipped_tips = (reverse_complement(reference[-64:]), reverse_complement(reference[:64]))
+    for tip, flipped in zip(tips, flipped_tips):
+        score = align(query[tip], flipped, mode='NW', k=4)['editDistance']
+        if score < 0 or align(query[tip], reference[tip], mode='NW', k=score+7)['editDistance'] >= 0:
+            return None
+    reversed_score = align(query, reverse_complement(reference), mode='NW', k=budget)['editDistance']
+    if reversed_score < 0:
+        return None
+    direct = align(query, reference, mode='NW', k=budget)['editDistance']
+    direct_lower_bound = budget+1 if direct < 0 else direct
+    if direct_lower_bound-reversed_score < max(30, longest//100):
+        return None
+    return dict(reference=[chrom,start,end], query=[qs,qe], anchor_strand=strand,
+                inverted_edit_distance=reversed_score, direct_edit_distance=direct if direct >= 0 else None,
+                direct_lower_bound=direct_lower_bound, edit_limit=budget, source_state='UNTESTED')
+
+
 def _exact_anchor(block, point, outgoing, k):
     from asmsv_next.structural_detection import mapped_parts, map_port
     start, end = (point-k, point) if outgoing else (point, point+k)
@@ -260,6 +323,9 @@ def annotate_regions(detector, calls):
             region['template_resolution']=context.get('template_resolution','RESOLVED')
             region['call_filter']=context.get('call_filter','PARTIAL')
             region['boundary_status']='INFERRED'
+        model = local_inversion_model(region, detector)
+        if model is not None:
+            region['local_inversion_candidate'] = model
         from asmsv_next.regional_annotations import candidate_groups
         region['candidate_groups'] = candidate_groups(region, SVConfig.REGION_REF_GAP,
             SVConfig.REGION_QUERY_GAP, SVConfig.MIN_SV_SIZE)

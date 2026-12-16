@@ -118,7 +118,12 @@ class SVCandidate:
                 info_list.append(f"POS2={self.info['POS2']}")
         elif alt_allele:
             use_full_seq = SVConfig.ENABLE_LARGE_SEQUENCE or self.sv_len < SVConfig.MAX_ALLELE_LEN
-            if self.type == 'INS':
+            if self.type == 'DELINS' or self.info.get('ALLELE_MODEL') == 'REPLACEMENT':
+                inserted = self.info.get('SEQ', '')
+                deleted = self._safe_fetch_ref(reference,self.chrom,self.pos,self.end) if reference else ''
+                if inserted and reference and len(deleted) == self.end-self.pos:
+                    ref_val,alt_val = (deleted+anchor_base,inserted+anchor_base) if right_padded else (anchor_base+deleted,anchor_base+inserted)
+            elif self.type == 'INS':
                 ins_seq = self.info.get('SEQ', '')
                 # A display threshold must not discard an observed insertion.
                 alt_val = (ins_seq+anchor_base if right_padded else anchor_base+ins_seq) if ins_seq else '<INS>'
@@ -132,12 +137,6 @@ class SVCandidate:
                         alt_val = '<DEL>'
                 else:
                     alt_val = '<DEL>'
-            elif self.type == 'DELINS':
-                inserted=self.info.get('SEQ','')
-                deleted=self._safe_fetch_ref(reference,self.chrom,self.pos,self.end) if reference else ''
-                if inserted and reference and len(deleted)==self.end-self.pos:
-                    ref_val,alt_val=(deleted+anchor_base,inserted+anchor_base) if right_padded else (anchor_base+deleted,anchor_base+inserted)
-                else:alt_val='<DELINS>'
             elif self.type in ('DUP', 'INV', 'TRA', 'CSV','CPX'):
                 alt_val = '<DUP:TANDEM>' if self.type=='DUP' and self.info.get('DUP_MODE')=='TANDEM' else f'<{self.raw_type}>'
         if self.read_names:

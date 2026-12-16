@@ -1,8 +1,10 @@
 # 复杂结构变异判读实例
 
-以下五个等位取自 AsmSV **1.3.0** 的 HG002–CHM13v2.0 结果。示例保留原始记录 ID、注释和基因型，便于用当前浏览器查看父事件及其组件。1.8.5.dev1 的 CRR 判读另附实例。[English](CSV_EXAMPLES_EN.md) · [数据与命令](../examples/csv/README.md) · [当前版本的 CRR 实例](CRR_EXAMPLE.md#中文判读)
+以下五个等位取自 AsmSV **1.3.0** 的 HG002–CHM13v2.0 结果。示例保留原始记录 ID、注释和基因型，便于用当前浏览器查看父事件及其组件。1.8.5.dev1 的 CRR 判读另附实例。[English](CSV_EXAMPLES_EN.md) · [数据与命令](../examples/csv/README.md) · [CRR 判读实例](CRR_EXAMPLE.md#中文判读)
 
 ## 主记录索引
+
+当前版本的[四类 CPX 及其字段](ANNOTATION_FIELDS.md#cpx-types-and-component-labels)和[跨染色体重排的等位与断点记录](OUTPUT_FORMAT.md#interchromosomal-rearrangements)可与下列实例对照。
 
 | 示例 | 主记录 ID | 原类型 / 导出类别 |
 | --- | --- | --- |

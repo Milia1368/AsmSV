@@ -1,5 +1,6 @@
 include LICENSE README.md CHANGELOG.md
 prune docs
+include docs/STRUCTURAL_CALLING_1.8.6_ZH.md
 include docs/USAGE.md docs/OUTPUT_FORMAT.md docs/CSV_EXAMPLES_EN.md docs/CSV_EXAMPLES_ZH.md
 include docs/ANNOTATION_FIELDS.md docs/CRR_EXAMPLE.md docs/VISUALIZATION.md
 recursive-include presets *.json

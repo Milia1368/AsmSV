@@ -1,6 +1,6 @@
 # AsmSV output format
 
-AsmSV 1.8.5.dev1 writes VCF 4.2 with annotation schema `asmsv-sv-annotation-v9`. Each VCF header identifies the caller version, annotation profile, output view and field definitions. Start with the main VCF for an allele, the rearrangement VCF for a junction, or the regional BED for an incompletely resolved locus.
+AsmSV 1.8.6 writes VCF 4.2 with annotation schema `asmsv-sv-annotation-v11`. Each VCF header identifies the caller version, annotation profile, output view and field definitions. Start with the main VCF for an allele, the rearrangement VCF for a junction, or the regional BED for an incompletely resolved locus.
 
 ## Files
 
@@ -10,7 +10,7 @@ Use `-o calls.vcf.gz` for a BGZF-compressed main VCF. Companion VCFs remain plai
 
 | Output | Unit and use |
 | --- | --- |
-| `calls.vcf` | One main allele record for an independent SV or composite event. Regional annotations appear separately with `FILTER=CRR`. |
+| `calls.vcf` | Independent SVs and composite alleles, filtered inversion observations per input haplotype, and candidate regions with `FILTER=CRR`. |
 | `.components.vcf` | An explicit edit assigned to a parent event. A parent can have several components. Some structural features, such as the inversion underlying a CPX, are described on the parent itself. |
 | `.indels.vcf` | An insertion or deletion expressed relative to the reference. For example, a tandem duplication can project to one insertion at its target. Edits confined to an added copy do not imply deletion or insertion at the original source locus. |
 | `.rearrangement_junctions.vcf` | Supported physical rearrangement junctions and filtered observations of uncertain interchromosomal switches. See the three evidence classes below. |
@@ -31,9 +31,23 @@ With **`--write-evidence`** the caller also writes three companion files.
 - **INS, DEL, INV** describe an inserted, deleted or inverted segment. A source-annotated INS may have a reference location and inverted orientation when the inserted segment aligns there.
 - **DUP** requires independent evidence that the source copy remains. A direct, precisely adjacent added copy with no unexplained junction sequence uses `ALT=<DUP:TANDEM>` and `SVTYPE=DUP`. The source and target can be separate loci.
 - **DELINS** describes replacement at one locus. Read the inserted and deleted lengths separately. Equal lengths give zero net change.
-- **CPX** describes a supported joint structure, such as an inversion with an internal deletion or a two-source insertion. Read the parent for the framework and the components for individually localized edits.
+- **CPX** describes an inversion, duplication or source insertion with associated edits, or a two-source insertion. Read the parent for the outer structure and the component records for individual edits. [CPX types and component labels](ANNOTATION_FIELDS.md#cpx-types-and-component-labels)
 - **REGION** with `FILTER=CRR` in the main VCF describes a candidate rearrangement region. Its genotype is `./.`. Count region annotations separately from SV alleles.
 - **BND** appears in the junction files. Two reciprocal breakends encode one adjacency. Two supported adjacencies can delimit a single inserted segment.
+
+### Sequence-resolved replacements
+
+AsmSV trims matching ends from an unambiguous replacement allele and compares each remaining length with `--min-sv` (default 30 bp). The table uses lengths after trimming.
+
+| Inserted bases | Deleted bases | Reported type | `SVLEN` |
+| --- | --- | --- | --- |
+| 60 | 40 | `DELINS` | 20 |
+| 40 | 40 | `DELINS` | 0 |
+| 60 | 5 | `INS` with `ALLELE_MODEL=REPLACEMENT` | 55 |
+| 5 | 60 | `DEL` with `ALLELE_MODEL=REPLACEMENT` | −55 |
+| 20 | 5 | Below the threshold on both sides | — |
+
+If exactly one side reaches the threshold and the other is nonzero, the main and indel VCFs preserve the complete edit in REF and ALT. Use `INS_LEN` and `DEL_LEN` to recover the two lengths. Filtering on the absolute value of `SVLEN` alone can discard a large replacement with a small net change.
 
 ## Record links and JSONL lookup
 
@@ -49,6 +63,12 @@ Start from the main record's **ID column**. An ID beginning with `EVENT.` can it
 
 A companion row has a view-specific ID. Use `MATEID` inside its own VCF, `JUNCTION_ID` across junction VCFs and `(view, record_id)` to look up a `VCF_RECORD` in the event JSONL. Use files from the same run.
 
+## Interchromosomal rearrangements
+
+For an assembly path `chr1 → chr2 → chr1`, the two chr1 flanks locate the target. AsmSV compares the intervening segment with its chr2 source to locate internal edits and checks the entry and exit junctions separately. With source-copy retention unknown, the main VCF can report a source-annotated `INS` or `DELINS`, or a `CPX` when associated edits require joint interpretation. A simple dispersed duplication requires independent coverage of the retained source copy. If the incoming allele can instead be matched to an independently detected donor deletion on the same haplotype, both records share a `RELOCATION_ID`. [Source-copy states](ANNOTATION_FIELDS.md#sources-orientation-and-copy-retention)
+
+Look in `.rearrangement_junctions.vcf` for the physical connections. If both junctions of the insertion are supported, the file contains four BND rows, two reciprocal pairs. The two pairs locate the inserted segment at the target. Inferring a reciprocal translocation also requires evidence for the exchange at the other locus.
+
 ### Reading uncertain interchromosomal switches
 
 | Evidence | Record in the default rearrangement VCF | Counting |
@@ -57,11 +77,27 @@ A companion row has a view-specific ID. Use `MATEID` inside its own VCF, `JUNCTI
 | Only one end is independently corroborated | `FILTER=SINGLE_BREAKEND`, `SVTYPE=BND`, ALT such as `G.` or `.G`, with no mate | One single-end observation |
 | Adjacent alignments switch chromosomes but the physical join could not be verified | `FILTER=UNVERIFIED_SWITCH`, `SVTYPE=REGION`, `ALT=<REGION>`. `SWITCH_LOCI` gives both boundaries and `SWITCH_REASON` the reason. | One candidate switch |
 
-A single cross-chromosome adjacency establishes a connection at one side. To interpret a complete relocation, examine its other junction and any independently supported donor loss. When comparing to paired-junction truth, specify the accepted filters and require reciprocal mates.
+When comparing to paired-junction truth, specify the accepted filters and require reciprocal mates.
 
 ## Unresolved-region annotations
 
 AsmSV records the reason and available local evidence for each incompletely resolved branch. The BED lists the intervals that can be projected onto the reference. The main VCF adds a CRR summary when the region has a candidate source group, a locatable target interval or backbone boundary, and at least one of three signals: a verified non-collinear adjacency, a qualifying conflict between high-quality alignments over the same assembly bases, or an unverified interchromosomal switch. Independently supported alleles in the region retain their own records and genotypes. [Worked HG002 example](CRR_EXAMPLE.md)
+
+### Reverse-oriented cores inside candidate regions
+
+Search the main VCF for `INFO/CRR_INV_CORE` to retrieve the candidate interval and `INFO/CRR_INV_BASIS` for its evidence. The minimal and full VCF profiles both include these fields on qualifying `FILTER=CRR` records. Each distinct haplotype retains its region ID and `GT=./.`. The region's reference span may differ from the candidate core.
+
+For an ambiguous clipped path, the core is the intersection of the reversed member and the interval between its two anchors. The CRR remains a regional observation.
+
+### Filtered local inversions
+
+When the assembly sequence between two anchors supports an inversion but the junctions remain uncertain, AsmSV can emit one `<INV>` observation per supporting haplotype with `FILTER=INV_JUNCTIONS_UNVERIFIED`, `IMPRECISE` and a missing diploid genotype. Use `SUPPORT_HAPLOTYPE` to identify the assembly and `REGION_ID` to retrieve the regional evidence. Both INFO profiles report `RECHECK_METHOD=LOCAL_BIDIRECTIONAL_ALIGNMENT`.
+
+Count these observations separately from PASS alleles and CRR summaries. They remain visible with `--region-vcf off`. The inversion size threshold and BED mask still apply. The run manifest reports `filtered_inversion_observations` separately.
+
+### Schema v10 to v11
+
+Read the schema from `##asmsvAnnotationSchema`. The v10 local orientation model emitted a CRR. In v11 a qualifying inversion uses the filter above and carries no `CRR_*` or `PARTIAL_REASON` tag. For regional rows, `SVTYPE=REGION` plus `FILTER=CRR` identifies the record in the minimal main VCF. Read `RESOLUTION` and `CRR_REASONS` there; `--vcf-info full` retains `ROLE=REGION` and the derived `CRR_REASON_CATEGORIES`. With `--write-evidence`, the region JSONL preserves both original and combined diagnostics.
 
 ## Coordinates
 

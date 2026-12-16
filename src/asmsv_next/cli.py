@@ -22,7 +22,7 @@ import time
 import pysam
 from asmsv_next import __version__
 from asmsv_next.config import SVConfig
-from asmsv_next.constants import fixed_policy, OVERLAP_RECOVERY
+from asmsv_next.constants import fixed_policy, OVERLAP_RECOVERY, INV_JUNCTION_FILTER
 from asmsv_next.genotype import cluster_and_genotype,cluster_structural_calls
 from asmsv_next.input_io import inspect_headers
 from asmsv_next.pipeline import run_haplotypes
@@ -360,7 +360,9 @@ def _run(a, out, argv):
             writing_started=time.monotonic();writing_usage=usage_snapshot()
             manifest['stage']='genotype_and_write';save_json(record,manifest)
             logger.info('Starting cross-haplotype genotyping and output')
-            from asmsv_next.allele_normalization import canonical_insertions
+            from asmsv_next.allele_normalization import canonical_insertions, reported_replacements
+            h1 = reported_replacements(h1, ref, a.min_sv)
+            h2 = reported_replacements(h2, ref, a.min_sv)
             (variants, aliases) = cluster_structural_calls(canonical_insertions(h1,ref), canonical_insertions(h2,ref))
             for c in variants:
                 if c.info.get('PARENT_EVENT'):
@@ -380,7 +382,8 @@ def _run(a, out, argv):
             def output_view(calls,path,view):
                 from asmsv_next.structures import apply_indel_size_policy
                 apply_indel_size_policy(calls)
-                variant_calls=[c for c in calls if c.info.get('ROLE') not in ('REGION','SWITCH_EVIDENCE','SINGLE_BREAKEND')]
+                variant_calls=[c for c in calls if c.filter != INV_JUNCTION_FILTER and
+                               c.info.get('ROLE') not in ('REGION','SWITCH_EVIDENCE','SINGLE_BREAKEND')]
                 if evidence is not None:
                     evidence_started=time.perf_counter()
                     evidence.apply(variant_calls,policy=a.genotyping)
@@ -402,7 +405,9 @@ def _run(a, out, argv):
                 SVConfig.STRUCTURE_DIR,aliases,contigs,mask,relocation_index,
                 include_regions=a.region_vcf=='on',include_junctions=True, detailed=a.write_evidence)
             manifest['evidence_preparation']=evidence_stats
-            manifest['regional_annotations']=dict(enabled=a.region_vcf=='on',records=len(region_records),
+            local_inv_count=sum(c.filter == INV_JUNCTION_FILTER for c in region_records)
+            manifest['filtered_inversion_observations']=local_inv_count
+            manifest['regional_annotations']=dict(enabled=a.region_vcf=='on',records=len(region_records)-local_inv_count,
                 reference_gap=a.region_ref_gap,query_gap=a.region_query_gap,
                 collection_seconds=evidence_stats['region_conversion_seconds'],counts_as_variant=False)
             from asmsv_next.output_views import link_main_junctions, mirror_junction_owners

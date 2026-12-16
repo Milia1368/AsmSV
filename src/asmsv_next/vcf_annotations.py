@@ -2,7 +2,9 @@
 import hashlib,json
 
 RECORD_ID_POLICY = 'asmsv-view-scoped-ids-v1'
-ANNOTATION_SCHEMA = 'asmsv-sv-annotation-v9'
+from asmsv_next.constants import INV_JUNCTION_FILTER
+
+ANNOTATION_SCHEMA = 'asmsv-sv-annotation-v11'
 OUTPUT_VIEWS = ('main', 'components', 'indels', 'junctions', 'rearrangement_junctions')
 
 
@@ -32,14 +34,15 @@ def scope_record_ids(record, view):
 
 
 BASE={'SVTYPE','END','SVLEN','RIGHT_PADDED','IMPRECISE','BOUNDARY_METHOD','JUNCTION_ID','MATEID','RNAMES','RESOLUTION','REGION_ID','RELOCATION_ID',
-    'OVERLAP_RESOLUTION','OVERLAP_QUERY_BP','OVERLAP_REF_BP','OVERLAP_CUT_SPAN','PARTIAL_REASON','BOUNDARY_STATUS','ANCHOR_SELECTION'}
+    'OVERLAP_RESOLUTION','OVERLAP_QUERY_BP','OVERLAP_REF_BP','OVERLAP_CUT_SPAN','PARTIAL_REASON','BOUNDARY_STATUS','ANCHOR_SELECTION','TARGET_ANCHOR_DELTA'}
 SWITCH_FIELDS={'SWITCH_LOCI','SWITCH_REASON','BREAKEND_SIDE'}
+LOCAL_INV_FIELDS={'RECHECK_METHOD','SUPPORT_HAPLOTYPE'}
 BIOLOGY=BASE|{'JUNCTION_SCOPE','EVENT_JUNCTIONS','SOURCE_SIMILARITY','DUP_TYPE','DUP_ORIENT','CPX_TYPE','CPX_COMPONENTS','CPX_INTERVALS',
     'INS_ORIGIN','SOURCE_STATE','SOURCE_STATES','SOURCE_CHR','SOURCE_START','SOURCE_END','SOURCE_ORIENT',
     'TARGET_CHR','TARGET_POS','INS_LEN','DEL_LEN','EDIT_INS_LEN','EDIT_DEL_LEN',
     'JUNCTION_INS_LEN','EVENT','PARENT_EVENT','SOURCE_SEGMENT_INDEX','EDIT_CONTEXT'}
-REGIONAL={'CRR_TYPES','CRR_GROUPS','CRR_JUNCTIONS','CRR_HAPLOTYPE','ROLE','QUERY_START','QUERY_END',
-    'CRR_STATUS','CRR_BRANCH_MIN_MAPQ','CRR_REASON_CATEGORIES',
+REGIONAL={'CRR_INV_CORE','CRR_INV_BASIS','CRR_TYPES','CRR_GROUPS','CRR_JUNCTIONS','CRR_HAPLOTYPE','ROLE','QUERY_START','QUERY_END',
+    'CRR_STATUS','CRR_BRANCH_MIN_MAPQ',
     'CRR_BASIS','CRR_BOUNDARY','CRR_MIN_MAPQ','CRR_REASONS','CRR_TARGET_GAP_BP','CRR_UNASSIGNED_QUERY_BP'}
 RENAMES={'SUBTYPE':'DUP_TYPE','PARENT_EVENT':'EVENT','ALLELE_CONTEXT':'EDIT_CONTEXT','SOURCE':'DETECTION_METHOD'}
 
@@ -72,6 +75,10 @@ def select_info(info,record,view='main',level='minimal'):
     elif view=='components':allowed=BASE|{'EVENT','PARENT_EVENT','SOURCE_SEGMENT_INDEX','EDIT_CONTEXT','INS_LEN','DEL_LEN',
         'INS_ORIGIN','SOURCE_STATE','SOURCE_CHR','SOURCE_START','SOURCE_END','SOURCE_ORIENT'}
     else:allowed=BIOLOGY | (REGIONAL if role=='REGION' else set())
+    if view=='main' and role=='REGION':
+        allowed=allowed-{'ROLE'}
+    if view=='main' and record[6]==INV_JUNCTION_FILTER:
+        allowed=allowed|LOCAL_INV_FIELDS
     result={key:value for key,value in result.items() if key in allowed}
     if result.get('EVENT')==record[2] and not parent:result.pop('EVENT',None)
     if result.get('DUP_TYPE')=='DUP':result.pop('DUP_TYPE')
@@ -92,7 +99,10 @@ def select_info(info,record,view='main',level='minimal'):
     if 'UNKNOWN' not in str(result.get('SOURCE_STATES','')).split(','):result.pop('SOURCE_STATES',None)
     if not (kind=='DUP' and info.get('DUP_MODE')!='TANDEM' or kind=='CPX' and 'DUP' in str(info.get('CPX_COMPONENTS','')).split(',')):
         result.pop('TARGET_CHR',None);result.pop('TARGET_POS',None)
-    if kind!='DELINS':result.pop('INS_LEN',None);result.pop('DEL_LEN',None)
+    if info.get('ALLELE_MODEL') == 'REPLACEMENT':
+        for key in ('ALLELE_MODEL','INS_LEN','DEL_LEN'):
+            result[key] = info[key]
+    elif kind!='DELINS':result.pop('INS_LEN',None);result.pop('DEL_LEN',None)
     for key in ('EDIT_INS_LEN','EDIT_DEL_LEN','JUNCTION_INS_LEN'):
         if str(result.get(key,'0'))=='0':result.pop(key,None)
     if result.get('RESOLUTION')=='RESOLVED' or record[6]=='PARTIAL' and result.get('RESOLUTION')=='PARTIAL':result.pop('RESOLUTION',None)
@@ -123,7 +133,7 @@ def header_definitions(definitions,level):
         'EDIT_DEL_LEN':'Sum of deleted component edits; copy-local loss is not source-locus loss'}
     for key,number,kind,description in definitions:
         renamed=RENAMES.get(key,key)
-        if level=='minimal' and renamed not in BIOLOGY|REGIONAL|SWITCH_FIELDS:continue
+        if level=='minimal' and renamed not in BIOLOGY|REGIONAL|SWITCH_FIELDS|LOCAL_INV_FIELDS|{'ALLELE_MODEL'}:continue
         if renamed not in seen:
             result.append((renamed,1 if renamed=='EVENT' else number,kind,descriptions.get(renamed,description)));seen.add(renamed)
     for original in ('INS_LEN','DEL_LEN'):
