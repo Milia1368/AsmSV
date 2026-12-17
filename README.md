@@ -56,28 +56,31 @@ AsmSV reads the alignment preset from the BAM header when available and uses the
 
 ## Output files
 
-| File | Interpretation |
+The table lists the primary output files for `-o calls.vcf`.
+
+| File | Contents |
 | --- | --- |
-| `calls.vcf` | SV alleles and composite events. Review filtered inversion observations and candidate rearrangement regions (`FILTER=CRR`) separately from PASS calls. |
-| `calls.vcf.components.vcf` | Local sequence edits assigned to a parent event. |
+| `calls.vcf` | Main structural variant alleles, including composite events. Candidate rearrangement regions (CRRs) are annotated with `FILTER=CRR` and a missing genotype (`./.`). |
+| `calls.vcf.components.vcf` | Local sequence edits linked to their parent events. |
 | `calls.vcf.indels.vcf` | Insertions and deletions expressed relative to the reference, suitable for indel benchmarking. |
-| `calls.vcf.rearrangement_junctions.vcf` | Supported rearrangement junctions and filtered observations of uncertain chromosome switches. Each reciprocal breakend pair represents one junction. |
-| `calls.vcf.regions.bed` | Reference intervals associated with incompletely resolved regions. Use `REGION_ID` to link intervals belonging to the same region. |
+| `calls.vcf.rearrangement_junctions.vcf` | Supported rearrangement junctions and filtered observations of uncertain chromosome switches. Each reciprocal pair of breakend (BND) records represents one junction. |
+| `calls.vcf.regions.bed` | Reference intervals for incompletely resolved regions. Intervals from the same region share a `REGION_ID`. |
 
-An event can appear in several files. Count alleles in the main VCF, edits in the component VCF and paired junctions in the rearrangement VCF. Check `calls.vcf.run.json` for completion and `FORMAT/FT` for genotype warnings.
+A single event can appear in several files. For variant counts, use the main VCF and select `FILTER=PASS` to exclude filtered records and regional annotations. The [output guide](docs/OUTPUT_FORMAT.md#record-links-and-jsonl-lookup) explains how to find associated components and junctions.
 
-See the output guide for [links between records](docs/OUTPUT_FORMAT.md#record-links-and-jsonl-lookup) and [how to interpret `SVLEN` for replacements](docs/OUTPUT_FORMAT.md#sequence-resolved-replacements).
+Check `calls.vcf.run.json` for completion and `FORMAT/FT` for genotype warnings.
 
 ## Documentation
 
 | Resource | Scope |
 | --- | --- |
 | [Usage](docs/USAGE.md) | Input requirements, parameters, genotyping modes and BAM cache reuse |
-| [Output format](docs/OUTPUT_FORMAT.md) | Record types, coordinates and links between events, components and junctions |
+| [Output format](docs/OUTPUT_FORMAT.md) | Record types, coordinates, event links and [replacement allele lengths](docs/OUTPUT_FORMAT.md#sequence-resolved-replacements) |
 | [Annotation fields](docs/ANNOTATION_FIELDS.md) | Field definitions for sources, orientation, genotype and supporting evidence |
 | [Complex variant examples (English)](docs/CSV_EXAMPLES_EN.md) · [中文](docs/CSV_EXAMPLES_ZH.md) | Worked examples of duplications, inversions and sequence replacements |
 | [CRR example (English and Chinese)](docs/CRR_EXAMPLE.md) | Interpretation of an unresolved region and its junction evidence |
 | [Visualization and export](docs/VISUALIZATION.md) | Composite allele plots and breakpoint coordinate export |
+| [Changelog](CHANGELOG.md) | Changes to variant calling, defaults and output formats by release |
 
 ## Citation
 
@@ -85,8 +88,10 @@ If you use this release, please cite the software and report the version and ali
 
 > AsmSV contributors (2026). [AsmSV, version 1.8.6](https://github.com/Milia1368/AsmSV/tree/v1.8.6) [Computer software]. GitHub.
 
-## License and support
+## Support
 
-When reporting an issue, include the AsmSV version, command, relevant header fields and a minimal synthetic example. Remove sample identifiers, private file paths and sensitive sequence data.
+Report bugs and request features through [GitHub Issues](https://github.com/Milia1368/AsmSV/issues). For bug reports, include the AsmSV version, the command you ran and a minimal reproducible example using synthetic data. Remove sample identifiers and private file paths before posting.
 
-[MIT License](LICENSE) · [GitHub Issues](https://github.com/Milia1368/AsmSV/issues) · [Changelog](CHANGELOG.md)
+## License
+
+AsmSV is distributed under the [MIT License](LICENSE).
