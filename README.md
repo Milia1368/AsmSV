@@ -50,9 +50,9 @@ asmSV --aligner minimap2 --ref reference.fa \
   --bam1 hap1.bam --bam2 hap2.bam --sample SAMPLE -o calls.vcf
 ```
 
-If no BAM record contains the full sequence of a contig used for calling, provide the [indexed assembly FASTA for that haplotype](docs/USAGE.md#assembly-sequences-and-alignment-settings).
+* If no BAM record contains the full sequence of a contig used for calling, provide the [indexed assembly FASTA for that haplotype](docs/USAGE.md#assembly-sequences-and-alignment-settings).
 
-AsmSV reads the alignment preset from the BAM header when available and uses the same [default scoring parameters](docs/USAGE.md#custom-scoring) across presets.
+* AsmSV reads the alignment preset from the BAM header when available and uses the same [default scoring parameters](docs/USAGE.md#custom-scoring) across presets.
 
 ## Output files
 
@@ -67,8 +67,6 @@ The table lists the primary output files for `-o calls.vcf`.
 | `calls.vcf.regions.bed` | Reference intervals for incompletely resolved regions. Intervals from the same region share a `REGION_ID`. |
 
 A single event can appear in several files. For variant counts, use the main VCF and select `FILTER=PASS` to exclude filtered records and regional annotations. The [output guide](docs/OUTPUT_FORMAT.md#record-links-and-jsonl-lookup) explains how to find associated components and junctions.
-
-Check `calls.vcf.run.json` for completion and `FORMAT/FT` for genotype warnings.
 
 ## Documentation
 
