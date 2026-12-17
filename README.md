@@ -13,18 +13,20 @@ AsmSV detects structural variants from two haplotype-resolved genome assemblies 
 
 **Version 1.8.6** · VCF 4.2 · Annotation schema v11
 
-[Quick start](#quick-start) · [Usage](docs/USAGE.md) · [Output format](docs/OUTPUT_FORMAT.md) · [Changes](CHANGELOG.md) · [中文指南](docs/STRUCTURAL_CALLING_1.8.6_ZH.md)
+[Installation](#installation) · [Quick start](#quick-start) · [Usage](docs/USAGE.md) · [Output format](docs/OUTPUT_FORMAT.md) · [中文指南](docs/STRUCTURAL_CALLING_1.8.6_ZH.md)
 
 ## Installation
 
-Install the release in a Python 3.10 or later environment with Git available.
+AsmSV requires Python 3.10 or later. Installing directly from GitHub also requires Git.
 
 ```bash
 python -m pip install "git+https://github.com/Milia1368/AsmSV.git@v1.8.6"
 asmSV --version
 ```
 
-From a source checkout, run `python -m pip install .` in the directory containing `pyproject.toml`. Installation provides the caller (`asmSV`) and the offline browser and exporter (`asmSV-cpx`). The alignment example below also requires minimap2 and SAMtools.
+To install from source, run `python -m pip install .` in the directory containing `pyproject.toml`.
+
+The package includes the variant caller (`asmSV`) and the offline browser and exporter (`asmSV-cpx`). To verify the installation, run the [bundled example](docs/USAGE.md#installation-example).
 
 ## Quick start
 
@@ -36,7 +38,7 @@ From a source checkout, run `python -m pip install .` in the directory containin
 
 ### Alignment and variant calling
 
-Align each haplotype separately, then supply both BAM files to AsmSV.
+The following example uses minimap2 and SAMtools to generate one BAM file per haplotype. If you already have both BAM files and an indexed reference FASTA, start with the `asmSV` command.
 
 ```bash
 set -o pipefail
@@ -48,11 +50,9 @@ asmSV --aligner minimap2 --ref reference.fa \
   --bam1 hap1.bam --bam2 hap2.bam --sample SAMPLE -o calls.vcf
 ```
 
-AsmSV requires the aligner name and reads the upstream preset (here `asm5`) from the BAM header when available. AsmSV uses the same default scores across upstream presets. Use `--preset-file` to supply custom alignment scores or path penalties. [Custom scoring](docs/USAGE.md#custom-scoring)
+If no BAM record contains the full sequence of a contig used for calling, provide the [indexed assembly FASTA for that haplotype](docs/USAGE.md#assembly-sequences-and-alignment-settings).
 
-**Are assembly FASTAs required?** You can omit them when each contig used for calling has at least one full-length `SEQ` in its BAM. Otherwise, supply the original indexed FASTA for the affected haplotype with `--query-fasta1 hap1.fa` or `--query-fasta2 hap2.fa`. Identical input sequences give the caller the same bases for analysis. The reference FASTA is always required. [Example and input checks](docs/USAGE.md#assembly-sequences-and-alignment-settings)
-
-To try the caller without an aligner, run the [small installation example](docs/USAGE.md#installation-example).
+AsmSV reads the alignment preset from the BAM header when available and uses the same [default scoring parameters](docs/USAGE.md#custom-scoring) across presets.
 
 ## Output files
 
@@ -66,7 +66,7 @@ To try the caller without an aligner, run the [small installation example](docs/
 
 An event can appear in several files. Count alleles in the main VCF, edits in the component VCF and paired junctions in the rearrangement VCF. Check `calls.vcf.run.json` for completion and `FORMAT/FT` for genotype warnings.
 
-**Upgrading from an earlier version?** Use the [record links](docs/OUTPUT_FORMAT.md#record-links-and-jsonl-lookup) to associate components and junctions with their parent calls. Consult the [replacement rules](docs/OUTPUT_FORMAT.md#sequence-resolved-replacements) before filtering on `SVLEN`.
+See the output guide for [links between records](docs/OUTPUT_FORMAT.md#record-links-and-jsonl-lookup) and [how to interpret `SVLEN` for replacements](docs/OUTPUT_FORMAT.md#sequence-resolved-replacements).
 
 ## Documentation
 
@@ -87,4 +87,6 @@ If you use this release, please cite the software and report the version and ali
 
 ## License and support
 
-AsmSV is distributed under the [MIT license](LICENSE). When reporting an issue, include the AsmSV version, command, relevant header fields and a minimal synthetic example. Remove sample identifiers, private file paths and sensitive sequence data. [GitHub Issues](https://github.com/Milia1368/AsmSV/issues)
+When reporting an issue, include the AsmSV version, command, relevant header fields and a minimal synthetic example. Remove sample identifiers, private file paths and sensitive sequence data.
+
+[MIT License](LICENSE) · [GitHub Issues](https://github.com/Milia1368/AsmSV/issues) · [Changelog](CHANGELOG.md)
