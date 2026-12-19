@@ -5,20 +5,26 @@ from asmsv_next.sequence_check import reverse_complement
 
 
 def junction_candidates(bundle,aliases,structural_only=False,closure_ids=None):
-    name=bundle['query'];haplotype=bundle['haplotype'];records=[];seen={}
+    name=bundle['query']
+    haplotype=bundle['haplotype']
+    records=[]
+    seen={}
     def emit(edge,context=None,parent=None,atom_id=None,partial=False,region=None,relation=None,overlap=None,structural=True):
         # Group complete adjacency pairs by exact geometry. Independent fuzzy
         # clustering of their two breakends can leave dangling MATEIDs.
-        if structural_only and not structural:return
+        if structural_only and not structural:
+            return
         ports=sorted((edge['left'],edge['right']),key=lambda p:(p['chrom'],p['position'],p['side']))
         inserted=edge.get('inserted_sequence','')
-        if ports[0]!=edge['left']:inserted=reverse_complement(inserted)
+        if ports[0]!=edge['left']:
+            inserted=reverse_complement(inserted)
         # Preserve previous IDs for sequence-free edges. Different known
         # junction alleles must not collapse solely because their ports agree.
         key=identifier('ADJ',ports,partial,inserted) if inserted else identifier('ADJ',ports,partial)
         if key in seen:
             for candidate in seen[key]:
-                if structural:candidate.info['EDGE_CLASS']='REARRANGEMENT'
+                if structural:
+                    candidate.info['EDGE_CLASS']='REARRANGEMENT'
                 if edge.get('imprecise'):
                     candidate.info.update(IMPRECISE=True,BOUNDARY_STATUS='INFERRED',BOUNDARY_METHOD=edge['evidence'])
                 for field,value in [('CONTEXT_ID',context),('PARENT_EVENT',aliases.get(parent,parent)),('ATOM_ID',atom_id),('REGION_ID',region)]:
@@ -35,18 +41,26 @@ def junction_candidates(bundle,aliases,structural_only=False,closure_ids=None):
                 STRANDS=('+' if local['side']=='R' else '-')+('+' if remote['side']=='L' else '-'),
                 RESOLUTION='PARTIAL' if partial else 'RESOLVED')
             info['EDGE_CLASS']='REARRANGEMENT' if structural else 'LOCAL_ALLELE'
-            if edge.get('evidence'):info['BOUNDARY_METHOD']=edge['evidence']
-            elif relation:info['BOUNDARY_METHOD']='SOURCE_LOSS_LINK'
-            elif structural:info['BOUNDARY_METHOD']='STRUCTURAL_TEMPLATE'
+            if edge.get('evidence'):
+                info['BOUNDARY_METHOD']=edge['evidence']
+            elif relation:
+                info['BOUNDARY_METHOD']='SOURCE_LOSS_LINK'
+            elif structural:
+                info['BOUNDARY_METHOD']='STRUCTURAL_TEMPLATE'
             if edge.get('evidence')=='LOCAL_AQ_SOURCE_FLANKS':
                 info['BOUNDARY_STATUS']='INFERRED'
             if edge.get('imprecise'):
                 info['IMPRECISE']=True
-            if context:info['CONTEXT_ID']=context
-            if parent:info['PARENT_EVENT']=aliases.get(parent,parent)
-            if atom_id:info['ATOM_ID']=atom_id
-            if region:info['REGION_ID']=region
-            if relation:info['RELOCATION_ID']=relation
+            if context:
+                info['CONTEXT_ID']=context
+            if parent:
+                info['PARENT_EVENT']=aliases.get(parent,parent)
+            if atom_id:
+                info['ATOM_ID']=atom_id
+            if region:
+                info['REGION_ID']=region
+            if relation:
+                info['RELOCATION_ID']=relation
             if overlap:
                 info.update(OVERLAP_RESOLUTION='LOCAL_AQ',BOUNDARY_STATUS='INFERRED',OVERLAP_QUERY_BP=sum(p['overlap_bp'] for p in overlap['pairs']),
                     OVERLAP_REF_BP=sum(p['reference_overlap_bp'] for p in overlap['pairs']),
@@ -58,7 +72,9 @@ def junction_candidates(bundle,aliases,structural_only=False,closure_ids=None):
                 info['QUERY_START'],info['QUERY_END']=sorted(edge['query_support'])
             candidate=SVCandidate('BND',local['chrom'],position,0,name,info,
                 filter_str='PARTIAL' if partial else 'PASS')
-            candidate.id=key+'.'+suffix;candidate.mateid=key+'.'+mate;records.append(candidate)
+            candidate.id=key+'.'+suffix
+            candidate.mateid=key+'.'+mate
+            records.append(candidate)
             seen[key].append(candidate)
     represented=set()
     context_links={}
@@ -66,10 +82,13 @@ def junction_candidates(bundle,aliases,structural_only=False,closure_ids=None):
         for edge in relation['junctions']:
             emit(edge,atom_id=relation['insertion_atom'],relation=relation['relation_id'])
         if relation.get('context_id'):
-            for cid in relation['context_id'].split(','):context_links[cid]=relation['relation_id']
-        if relation['junctions']:represented.add(relation['insertion_atom'])
+            for cid in relation['context_id'].split(','):
+                context_links[cid]=relation['relation_id']
+        if relation['junctions']:
+            represented.add(relation['insertion_atom'])
     for context in bundle['contexts']:
-        if set(context.get('source_join_atoms',[])) & represented:continue
+        if set(context.get('source_join_atoms',[])) & represented:
+            continue
         source_atoms = context.get('source_join_atoms', [])
         for edge in context.get('junctions',[]):
             owner = source_atoms[0] if len(source_atoms) == 1 and not context.get('event_id') and not edge.get('local_allele') else None
@@ -84,12 +103,16 @@ def junction_candidates(bundle,aliases,structural_only=False,closure_ids=None):
             for edge in atom['inversion_junctions']:
                 emit(edge, context=edge['context_id'], atom_id=atom['atom_id'],
                      region=atom['info'].get('REGION_ID'), partial=bool(atom['info'].get('OVERLAP_RESOLUTION')))
-        if atom.get('info',{}).get('ALLELE_CONTEXT')=='INCOMING_SEGMENT' or atom.get('parent_event') or atom['atom_id'] in represented or atom['type'] not in ('INS','DEL','DELINS'):continue
+        if atom.get('info',{}).get('ALLELE_CONTEXT')=='INCOMING_SEGMENT' or atom.get('parent_event') or atom['atom_id'] in represented or atom['type'] not in ('INS','DEL','DELINS'):
+            continue
         closure=(closure_ids or {}).get(atom['atom_id'])
-        if structural_only and not closure:continue
+        if structural_only and not closure:
+            continue
         parts=[p for p in atom['parts'] if p[0] in (1,2)]
         if not parts:
-            qs,qe=atom['query'];rs=min(p[0] for p in atom['reference_consumption']);re=max(p[1] for p in atom['reference_consumption'])
+            qs,qe=atom['query']
+            rs=min(p[0] for p in atom['reference_consumption'])
+            re=max(p[1] for p in atom['reference_consumption'])
             parts=[[1 if atom['type']=='INS' else 2,qs,qe,rs,re]]
         for index,(_,qs,qe,rs,re) in enumerate(parts):
             left=dict(chrom=atom['chrom'],position=rs,side='R')

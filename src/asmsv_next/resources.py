@@ -27,7 +27,10 @@ def usage_delta(before, after, elapsed):
 
 def tree_memory(pid):
     """RSS summed over live descendants; shared pages can be counted repeatedly."""
-    pending = [pid]; seen = set(); rss = 0; processes = 0
+    pending = [pid]
+    seen = set()
+    rss = 0
+    processes = 0
     page_size = os.sysconf('SC_PAGE_SIZE')
     while pending:
         current = pending.pop()
@@ -36,7 +39,8 @@ def tree_memory(pid):
         seen.add(current)
         try:
             fields = Path(f'/proc/{current}/statm').read_text().split()
-            rss += int(fields[1])*page_size; processes += 1
+            rss += int(fields[1])*page_size
+            processes += 1
             pending.extend(int(x) for x in Path(f'/proc/{current}/task/{current}/children').read_text().split())
         except (OSError, ValueError, IndexError):
             continue  # Processes may exit between /proc reads.
@@ -45,11 +49,15 @@ def tree_memory(pid):
 
 class ResourceMonitor:
     def __init__(self, manifest, interval=1.0):
-        self.manifest = manifest; self.interval = interval
-        self.before = usage_snapshot(); self.started = time.monotonic()
-        self.stages = {}; self.stopped = threading.Event()
+        self.manifest = manifest
+        self.interval = interval
+        self.before = usage_snapshot()
+        self.started = time.monotonic()
+        self.stages = {}
+        self.stopped = threading.Event()
         self.thread = threading.Thread(target=self._watch, daemon=True)
-        self.sample(); self.thread.start()
+        self.sample()
+        self.thread.start()
 
     def sample(self):
         rss, processes = tree_memory(os.getpid())
@@ -64,7 +72,9 @@ class ResourceMonitor:
             self.sample()
 
     def finish(self):
-        self.stopped.set(); self.thread.join(); self.sample()
+        self.stopped.set()
+        self.thread.join()
+        self.sample()
         after = usage_snapshot()
         return dict(schema='asmsv-resources-v1', sample_interval_seconds=self.interval,
                     total=usage_delta(self.before, after, time.monotonic()-self.started),

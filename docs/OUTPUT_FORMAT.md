@@ -1,6 +1,6 @@
 # AsmSV output format
 
-AsmSV 1.8.6 writes VCF 4.2 with annotation schema `asmsv-sv-annotation-v11`. Each VCF header identifies the caller version, annotation profile, output view and field definitions. Start with the main VCF for an allele, the rearrangement VCF for a junction, or the regional BED for an incompletely resolved locus.
+AsmSV writes VCF 4.2 with annotation schema `asmsv-sv-annotation-v12`. Each VCF header identifies the caller version, annotation profile, output view and field definitions. Start with the main VCF for an allele, the rearrangement VCF for a junction, or the regional BED for an incompletely resolved locus.
 
 ## Files
 
@@ -28,6 +28,8 @@ With **`--write-evidence`** the caller also writes three companion files.
 
 ## Variant and annotation types
 
+AsmSV uses caller-defined classes including `CPX`, `DELINS` and `REGION`. Use `##asmsvView` and `##asmsvAnnotationProfile` to identify the file and its level of detail.
+
 - **INS, DEL, INV** describe an inserted, deleted or inverted segment. A source-annotated INS may have a reference location and inverted orientation when the inserted segment aligns there.
 - **DUP** requires independent evidence that the source copy remains. A direct, precisely adjacent added copy with no unexplained junction sequence uses `ALT=<DUP:TANDEM>` and `SVTYPE=DUP`. The source and target can be separate loci.
 - **DELINS** describes replacement at one locus. Read the inserted and deleted lengths separately. Equal lengths give zero net change.
@@ -35,19 +37,39 @@ With **`--write-evidence`** the caller also writes three companion files.
 - **REGION** with `FILTER=CRR` in the main VCF describes a candidate rearrangement region. Its genotype is `./.`. Count region annotations separately from SV alleles.
 - **BND** appears in the junction files. Two reciprocal breakends encode one adjacency. Two supported adjacencies can delimit a single inserted segment.
 
+### Interpreting allele lengths
+
+AsmSV reports one ALT allele per record. Interpret `SVLEN` in base pairs together with `SVTYPE`.
+
+| Record | Meaning of `SVLEN` | What to measure separately |
+| --- | --- | --- |
+| `INS`, `DEL` | Net gain (positive) or loss (negative) in bp | For a mixed allele, read both `INS_LEN` and `DEL_LEN`. |
+| `DELINS` | `INS_LEN − DEL_LEN`, including zero | Both replaced and inserted lengths |
+| `INV` | Positive reference span of the inversion, an AsmSV convention | A simple inversion changes orientation with zero net gain. |
+| `DUP` | Positive gain in the reported model | Source interval, target position and copy orientation |
+| `CPX` | Signed net length change of the reported structural model | Inversion span, duplication template and component edits, where applicable |
+| `BND`, `REGION` | Omitted | Joined endpoints or the annotated interval |
+
+An inversion of 249 bp with a 1,650 bp insertion at its left boundary gains 1,650 bp. The inverted segment remains in the allele. The parent record includes these INFO fields.
+
+```text
+SVTYPE=CPX;CPX_TYPE=insINV;SVLEN=1650;INV_SPAN=249;EDIT_INS_LEN=1650
+```
+
+For a 1,000 bp duplication with a 100 bp deletion confined to the new copy, `DUP_TEMPLATE_LEN=1000`, `EDIT_DEL_LEN=100` and `SVLEN=900`. The original copy remains intact.
+
+To group CPX alleles by the length of the inverted segment or duplication template, use `INV_SPAN` or `DUP_TEMPLATE_LEN` on the parent. Both main VCF profiles provide these measurements for the corresponding structures. A balanced change can have `SVLEN=0`.
+
+Use the reported `SVLEN` for the modeled net change of a CPX allele. Summing the reported edits can miss small sequence differences. [Length fields and two-source insertions](ANNOTATION_FIELDS.md#two-source-insertions)
+
 ### Sequence-resolved replacements
 
-AsmSV trims matching ends from an unambiguous replacement allele and compares each remaining length with `--min-sv` (default 30 bp). The table uses lengths after trimming.
+The default `--min-sv` is 30 bp and `--gap-tol` is 100 bp. The two thresholds have different roles.
 
-| Inserted bases | Deleted bases | Reported type | `SVLEN` |
-| --- | --- | --- | --- |
-| 60 | 40 | `DELINS` | 20 |
-| 40 | 40 | `DELINS` | 0 |
-| 60 | 5 | `INS` with `ALLELE_MODEL=REPLACEMENT` | 55 |
-| 5 | 60 | `DEL` with `ALLELE_MODEL=REPLACEMENT` | −55 |
-| 20 | 5 | Below the threshold on both sides | — |
+- Between adjacent collinear backbone segments, if the query or reference gap is below `--gap-tol`, AsmSV evaluates the net change in length. A gain or loss of at least `--min-sv` supports an INS or DEL. If both alleles contain sequence after trimming, the native record preserves both with `ALLELE_MODEL=REPLACEMENT`.
+- When both gaps reach `--gap-tol`, AsmSV examines the intervening sequences. In a resolved replacement, both trimmed sides must reach `--min-sv` for a DELINS. Other sequence evidence can resolve distinct edits instead. Independent CIGAR calls and structural templates have separate criteria.
 
-If exactly one side reaches the threshold and the other is nonzero, the main and indel VCFs preserve the complete edit in REF and ALT. Use `INS_LEN` and `DEL_LEN` to recover the two lengths. Filtering on the absolute value of `SVLEN` alone can discard a large replacement with a small net change.
+For example, an unambiguous gap with 97 reference bases and nine assembly bases has a net loss of 88 bp. The native DEL can contain both sequences with `DEL_LEN=97;INS_LEN=9;SVLEN=-88`. In the indel view, the projected DEL represents an 88 bp loss. Eligible two-sided changes have at most one net-length INS or DEL projection per allele. Balanced replacements yield no such projection. Look for `INDEL_PROJECTION=NET_LENGTH` and, when available, `NATIVE_SVTYPE`. Use the original allele in the main or component VCF for sequence comparisons.
 
 ## Record links and JSONL lookup
 
@@ -60,6 +82,8 @@ Start from the main record's **ID column**. An ID beginning with `EVENT.` can it
 | What does `REGION_ONLY` mean? | Search for the same `REGION_ID`. There is junction or switch evidence in the region, but its assignment to this allele remains uncertain. |
 | What does `ALLELE_ONLY` mean? | This allele has neither an event-specific junction nor a regional observation linked in the default rearrangement VCF. Interpret the allele using its own FILTER and GT. |
 | What belongs to a CRR? | Match `INFO/REGION_ID` to BED column 4, region-linked VCF rows and optional JSONL `region_id`. The main row ID (`CRR.…`) and the region key (`REGION.…`) serve different purposes. |
+
+`CPX_COMPONENTS` lists component types. The parent itself can describe the inversion or duplication. A child DELINS can contribute both DEL and INS to the list. Several parents can share one component. To count explicit edits, inspect the linked component rows. To count physical junctions, require reciprocal mates and count each pair once.
 
 A companion row has a view-specific ID. Use `MATEID` inside its own VCF, `JUNCTION_ID` across junction VCFs and `(view, record_id)` to look up a `VCF_RECORD` in the event JSONL. Use files from the same run.
 
@@ -85,7 +109,7 @@ AsmSV records the reason and available local evidence for each incompletely reso
 
 ### Reverse-oriented cores inside candidate regions
 
-Search the main VCF for `INFO/CRR_INV_CORE` to retrieve the candidate interval and `INFO/CRR_INV_BASIS` for its evidence. The minimal and full VCF profiles both include these fields on qualifying `FILTER=CRR` records. Each distinct haplotype retains its region ID and `GT=./.`. The region's reference span may differ from the candidate core.
+Use `CRR_REASONS` to see why the structure remains unresolved. Full INFO also reports `CRR_REASON_CATEGORIES`. Search the main VCF for `INFO/CRR_INV_CORE` to retrieve the candidate interval and `INFO/CRR_INV_BASIS` for its evidence. The minimal and full VCF profiles both include these fields on qualifying `FILTER=CRR` records. Each distinct haplotype retains its region ID and `GT=./.`. The region's reference span may differ from the candidate core.
 
 For an ambiguous clipped path, the core is the intersection of the reversed member and the interval between its two anchors. The CRR remains a regional observation.
 
@@ -95,13 +119,9 @@ When the assembly sequence between two anchors supports an inversion but the jun
 
 Count these observations separately from PASS alleles and CRR summaries. They remain visible with `--region-vcf off`. The inversion size threshold and BED mask still apply. The run manifest reports `filtered_inversion_observations` separately.
 
-### Schema v10 to v11
-
-Read the schema from `##asmsvAnnotationSchema`. The v10 local orientation model emitted a CRR. In v11 a qualifying inversion uses the filter above and carries no `CRR_*` or `PARTIAL_REASON` tag. For regional rows, `SVTYPE=REGION` plus `FILTER=CRR` identifies the record in the minimal main VCF. Read `RESOLUTION` and `CRR_REASONS` there; `--vcf-info full` retains `ROLE=REGION` and the derived `CRR_REASON_CATEGORIES`. With `--write-evidence`, the region JSONL preserves both original and combined diagnostics.
-
 ## Coordinates
 
-VCF POS is 1-based. Most sequence alleles include a padding base. BED, query spans, `SOURCE_START/END` and structural JSON intervals are 0-based, half-open. `TARGET_POS` is an interbase cut. `CPX_INTERVALS` and source bounds inside `CRR_GROUPS` use **1-based inclusive** coordinates. Compare like coordinate systems before interpreting a one-base discrepancy.
+VCF POS is 1-based. Most sequence alleles include a padding base. BED, query spans, `SOURCE_START/END` and structural JSON intervals are 0-based, half-open. `TARGET_POS` is a 0-based interbase cut. For example, the source interval `[100, 349)` spans 249 bp and corresponds to reference bases 101–349 in 1-based inclusive notation. An insertion at cut 500 lies between bases 500 and 501. `CPX_INTERVALS` and source bounds inside `CRR_GROUPS` use **1-based inclusive** coordinates. Compare like coordinate systems before interpreting a one-base discrepancy.
 
 At the first reference base, a literal INS, DEL or DELINS with a following reference base uses that base as right padding (`POS=1`, `RIGHT_PADDED`). For example, deletion of reference bases 1–50 uses bases 1–51 as REF and base 51 as ALT. An adjacency to a virtual chromosome end has a breakend at position 0 or chromosome length plus one. [VCF 4.2 specification](https://samtools.github.io/hts-specs/VCFv4.2.pdf)
 

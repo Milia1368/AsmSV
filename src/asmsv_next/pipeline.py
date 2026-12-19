@@ -19,7 +19,8 @@ from asmsv_next.sequence_transport import SequenceTransport
 
 def initialize_worker(config,parent_pid):
     worker_lifetime(parent_pid)
-    for key,value in config.items():setattr(SVConfig,key,value)
+    for key,value in config.items():
+        setattr(SVConfig,key,value)
 
 
 def describe(block):
@@ -42,7 +43,8 @@ def call_contig(name,records,sequence,length,haplotype,trace_dir=None):
 
 
 def _call_contig_body(name,records,sequence,length,haplotype,trace_dir=None):
-    t0=time.perf_counter();cpu0=time.process_time()
+    t0=time.perf_counter()
+    cpu0=time.process_time()
     reference=fasta_handle(SVConfig.REFERENCE_FASTA) if SVConfig.REFERENCE_FASTA else None
     originals=[] if trace_dir else None
     valid=[]
@@ -52,11 +54,14 @@ def _call_contig_body(name,records,sequence,length,haplotype,trace_dir=None):
         block=AlignedSegment(record)
         difference_sources[block.score_root.difference_source]+=1
         reasons.update(block.rejection_reasons)
-        if block.is_valid:valid.append(block)
-        if trace_dir:originals.append(block)
+        if block.is_valid:
+            valid.append(block)
+        if trace_dir:
+            originals.append(block)
     input_count,eligible_count=len(records),len(valid)
     t1=time.perf_counter()
-    result=solve_path(valid,length);chain=list(result.blocks)
+    result=solve_path(valid,length)
+    chain=list(result.blocks)
     t2=time.perf_counter()
     indices,strand=select_backbone(chain,length)
     t3=time.perf_counter()
@@ -69,7 +74,8 @@ def _call_contig_body(name,records,sequence,length,haplotype,trace_dir=None):
     structural=None
     from asmsv_next.structural_detection import detect_structures
     structural=detect_structures(chain,strand,indices,name,sequence,reference,haplotype,alternatives=alternatives)
-    calls=structural.calls+structural.projections;cigar_seconds=structural.cigar_seconds
+    calls=structural.calls+structural.projections
+    cigar_seconds=structural.cigar_seconds
     t4=time.perf_counter()-cigar_seconds
     stats=dict(haplotype=haplotype,query=name,length=length,input_blocks=input_count,eligible_blocks=eligible_count,
         chain_blocks=len(chain),backbone_blocks=len(indices),branch_blocks=len(chain)-len(indices),
@@ -112,9 +118,12 @@ def _call_contig_body(name,records,sequence,length,haplotype,trace_dir=None):
                     data['detection_views']=[dict(index=i,alignment_id=b.score_root.raw.alignment_id,query=[b.qs,b.qe],
                         reference=[b.ref_name,b.ref_start,b.ref_end,b.strand]) for i,b in enumerate(structural.effective_chain)
                         if (b.qs,b.qe)!=(chain[i].qs,chain[i].qe)]
-                if SVConfig.GENOTYPING=='presence':data['genotyping_disabled']=True
+                if SVConfig.GENOTYPING=='presence':
+                    data['genotyping_disabled']=True
             target=Path(SVConfig.STRUCTURE_DIR,f'{haplotype}_{key}.json')
-            tmp=target.with_suffix('.tmp');tmp.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False)+'\n');os.replace(tmp,target)
+            tmp=target.with_suffix('.tmp')
+            tmp.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False)+'\n')
+            os.replace(tmp,target)
             stats['stage_seconds']['evidence_spool']=time.perf_counter()-spool_started
     if trace_dir:
         trace_started=time.perf_counter()

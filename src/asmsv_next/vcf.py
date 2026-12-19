@@ -17,8 +17,10 @@ from asmsv_next.vcf_annotations import (compact_record,header_definitions,record
 logger = logging.getLogger(__name__)
 def write_vcf(sv_list: List[SVCandidate], output_path: str, header_contigs: Dict[str, int], fasta: pysam.FastaFile,
               view='main',info_level=None,record_sink=None) -> int:
-    if view not in OUTPUT_VIEWS:raise ValueError('Unknown VCF output view: '+view)
-    target=Path(output_path);tmp=target.with_name(target.name+'.'+uuid.uuid4().hex+'.tmp')
+    if view not in OUTPUT_VIEWS:
+        raise ValueError('Unknown VCF output view: '+view)
+    target=Path(output_path)
+    tmp=target.with_name(target.name+'.'+uuid.uuid4().hex+'.tmp')
     indexes=[]
     try:
         _write_vcf_body(sv_list,str(tmp),header_contigs,fasta,view,info_level or SVConfig.VCF_INFO,record_sink,
@@ -33,12 +35,15 @@ def write_vcf(sv_list: List[SVCandidate], output_path: str, header_contigs: Dict
                     indexes.append((staged,destination))
                     pysam.tabix_index(str(tmp),preset='vcf',index=str(staged),csi=suffix=='.csi',force=True)
         os.replace(tmp,target)
-        for staged,destination in indexes:os.replace(staged,destination)
+        for staged,destination in indexes:
+            os.replace(staged,destination)
         logger.info('Wrote %d records to %s',rows,target)
         return rows
     finally:
-        if tmp.exists():tmp.unlink()
-        for staged,_ in indexes:staged.unlink(missing_ok=True)
+        if tmp.exists():
+            tmp.unlink()
+        for staged,_ in indexes:
+            staged.unlink(missing_ok=True)
 
 def get_chrom_rank(chrom: str) -> Tuple[int, Any]:
     """Provides sorting weights for chromosome contigs."""
@@ -94,7 +99,8 @@ def _write_vcf_body(sv_list, output_path, header_contigs, fasta,view='main',info
             f.write('##asmsvEvidenceScope=SELECTED_PATH\n##asmsvAlternativeAssessment=NOT_AVAILABLE\n')
             f.write(f'##asmsvDupSourceSearch={SVConfig.COPY_SOURCE_SEARCH}\n')
             f.write(f'##asmsvGenotyping={SVConfig.GENOTYPING}\n')
-            if SVConfig.GENOTYPING != 'presence':f.write('##phasing=partial\n')
+            if SVConfig.GENOTYPING != 'presence':
+                f.write('##phasing=partial\n')
             if SVConfig.CALLER_PRESET is not None:
                 f.write(f'##asmsvPresetSHA256={SVConfig.CALLER_PRESET.fingerprint}\n')
             sorted_contigs = sorted(header_contigs.items(), key=lambda item: get_chrom_rank(item[0]))
@@ -112,7 +118,8 @@ def _write_vcf_body(sv_list, output_path, header_contigs, fasta,view='main',info
                 'CHR2','POS2','STRANDS','SUBTYPE','DEL_LEN','INS_LEN','SEQ','EVENT','INV_SPAN'}
             descriptions={
                 'SVTYPE':'Variant class; CPX and DELINS are caller extensions; REGION denotes a candidate regional annotation',
-                'SVLEN':'Signed SV length; INV uses inverted span; NET_LEN records sequence length change in structural summaries',
+                'SVLEN':'Length in bp. CPX and DELINS use the signed net length change of the reported allele model (gain positive, loss negative, balance zero). INV uses the inverted reference span. DEL is negative.',
+                'INV_SPAN':'Reference length in bp of the inverted segment before internal edits, excluding flanking edits',
                 'SOURCE':'Evidence layer; not a source chromosome or inferred mutational mechanism',
                 'SUBTYPE':'Named duplication subtype: DUP:TANDEM dDUP piDUP_FR or piDUP_RF',
                 'INS_LEN':'Inserted edit length; not necessarily novel sequence and not the complete duplicated template',
@@ -139,7 +146,9 @@ def _write_vcf_body(sv_list, output_path, header_contigs, fasta,view='main',info
                 ('OVERLAP_RESOLUTION',1,'String','Overlap-boundary inference method; LOCAL_AQ uses only shared overlap scores'),
                 ('BOUNDARY_STATUS',1,'String','INFERRED: boundaries assigned by overlap recovery; independent of call FILTER'),
                 ('TARGET_ANCHOR_DELTA',1,'Integer','Signed original target anchor gap in assembly order before exact target allele normalization; negative values indicate overlapping reference anchors'),
-                ('ALLELE_MODEL',1,'String','REPLACEMENT indicates a literal replacement with only one side at or above min-sv; INS_LEN and DEL_LEN describe both sides'),
+                ('ALLELE_MODEL',1,'String','REPLACEMENT retains both literal alleles for a directional length change; INS_LEN and DEL_LEN describe both sides'),
+                ('INDEL_PROJECTION',1,'String','NET_LENGTH denotes a pure net-length representation of a verified two-sided replacement'),
+                ('NATIVE_SVTYPE',1,'String','Structural type before projection to the reference indels view'),
                 ('PARTIAL_REASON','.', 'String','Reason for PARTIAL; OVERLAP_BOUNDARY_INFERRED denotes a structure dependent on inferred overlap ownership'),
                 ('OVERLAP_QUERY_BP',1,'Integer','Sum of original query overlaps in the recovered context'),
                 ('OVERLAP_REF_BP',1,'Integer','Sum of reference interval overlaps for the same adjacent block pairs'),
@@ -162,10 +171,10 @@ def _write_vcf_body(sv_list, output_path, header_contigs, fasta,view='main',info
                 ('DUP_MODE',1,'String','TANDEM for a direct repeat junction; ADJACENT for other source-boundary placements; otherwise DISPERSED'),
                 ('DUP_NORMALIZATION',1,'String','NONE MICROHOMOLOGY RIGHT_ANCHOR_EXTENSION LEFT_ANCHOR_EXTENSION or INS_ANCHOR_SHIFT'),
                 ('JUNCTION_INS_LEN',1,'Integer','Known query insertion between duplicated occurrences; remote origin may remain unknown'),
-                ('DUP_TEMPLATE_LEN',1,'Integer','Reference template length before copy-local edits'),
+                ('DUP_TEMPLATE_LEN',1,'Integer','Source interval length in bp before copy-local edits, excluding junction sequence'),
                 ('DUP_SEQUENCE_LEN',1,'Integer','Length of the observed affected copy traversal'),
                 ('DUP_OCCURRENCE',1,'Integer','Affected occurrence in query order; does not imply mutation chronology'),
-                ('NET_LEN',1,'Integer','Signed sequence length change'),
+                ('NET_LEN',1,'Integer','Signed net change in bp for the reported allele model. Equals SVLEN for CPX and DELINS, zero for a simple inversion'),
                 ('SOURCE_SEARCH_SCOPE',1,'String','OFF ADJACENT LOCAL or SELECTED_PATH; does not establish whole-genome source uniqueness'),
                 ('SOURCE_ISSUE',1,'String','Unresolved source annotation reason'),
                 ('RECHECK_METHOD',1,'String','Sequence recheck method including LOCAL_BIDIRECTIONAL_ALIGNMENT for a filtered INV observation'),
@@ -208,7 +217,7 @@ def _write_vcf_body(sv_list, output_path, header_contigs, fasta,view='main',info
                               ('BREAKEND_SIDE',1,'String','Right or left edge of the retained reference segment at an independently supported single breakend'),
                               ('EDGE_CLASS',1,'String','Rearrangement adjacency or local allele projection')])
 
-            info_defs = header_definitions(info_defs, info_level)
+            info_defs = header_definitions(info_defs, info_level, view)
             info_lines = [f'##INFO=<ID={i_id},Number={i_num},Type={i_type},Description="{i_desc}">\n' for (i_id, i_num, i_type, i_desc) in info_defs]
             f.writelines(info_lines)
             filter_defs = [('PASS', 'All filters passed'), ('OVERSIZE', 'Variant exceeds its configured size policy: duplication --max-sv or INS/DEL --max-indel-size')]
@@ -236,7 +245,8 @@ def _write_vcf_body(sv_list, output_path, header_contigs, fasta,view='main',info
                         if record_tuple[2] in emitted_ids:
                             raise ValueError('Duplicate VCF record ID in '+view+': '+record_tuple[2])
                         emitted_ids.add(record_tuple[2])
-                        if record_sink is not None:record_sink(record_evidence(sv,record_tuple,view,raw_record[2]))
+                        if record_sink is not None:
+                            record_sink(record_evidence(sv,record_tuple,view,raw_record[2]))
                         record_tuple = compact_record(record_tuple, view, info_level)
                         type_counter_all[sv.type] += 1
                         yield ('\t'.join(map(str, record_tuple)) + '\n')

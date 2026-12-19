@@ -63,7 +63,8 @@ class IntervalIndex:
             intervals.sort()
             maximum, prefix = -1, []
             for row in intervals:
-                maximum = max(maximum, row[1]); prefix.append(maximum)
+                maximum = max(maximum, row[1])
+                prefix.append(maximum)
             self.data[chrom] = (intervals, [r[0] for r in intervals], prefix)
 
     def overlaps(self, chrom, start, end):
@@ -115,7 +116,8 @@ class GenotypeEvidence:
             for pair, anchor in sorted(anchors.items(), key=lambda item: (item[1], item[0])):
                 while anchor in used:
                     anchor += 1
-                used.add(anchor); self.ps[(chrom, *pair)] = anchor
+                used.add(anchor)
+                self.ps[(chrom, *pair)] = anchor
 
     def reference_state(self, hap, regions):
         names = set()
@@ -139,7 +141,8 @@ class GenotypeEvidence:
             alt = ['Hap1' in c.sources, 'Hap2' in c.sources]
             c.format_data = {}
             if not any(alt):
-                c.genotype = './.'; c.format_data['FT'] = 'NO_ALT_SUPPORT'
+                c.genotype = './.'
+                c.format_data['FT'] = 'NO_ALT_SUPPORT'
                 continue
             if all(alt):
                 c.genotype = '1/1'
@@ -172,7 +175,8 @@ class GenotypeEvidence:
                 key = (c.chrom, next(iter(phase_names[0])), next(iter(phase_names[1])))
                 ps = self.ps.get(key)
                 if ps is not None:
-                    c.genotype = '|'.join(alleles); c.format_data['PS'] = ps
+                    c.genotype = '|'.join(alleles)
+                    c.format_data['PS'] = ps
                     continue
             c.genotype = '/'.join(sorted(alleles))
         return calls
@@ -182,7 +186,8 @@ def summarize_genotypes(calls):
     types = defaultdict(Counter)
     genotypes, reasons = Counter(), Counter()
     for c in calls:
-        genotypes[c.genotype] += 1; types[c.type][c.genotype] += 1
+        genotypes[c.genotype] += 1
+        types[c.type][c.genotype] += 1
         if c.format_data.get('FT'):
             reasons[c.format_data['FT']] += 1
     total = len(calls)

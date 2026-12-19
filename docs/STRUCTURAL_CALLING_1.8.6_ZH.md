@@ -1,4 +1,4 @@
-# AsmSV 1.8.6 结构变异检测与结果判读
+# AsmSV 结构变异检测与结果判读
 
 [安装与比对](../README.md#quick-start) · [参数说明](USAGE.md) · [输出格式](OUTPUT_FORMAT.md) · [字段说明](ANNOTATION_FIELDS.md) · [复杂变异实例](CSV_EXAMPLES_ZH.md)
 
@@ -20,9 +20,17 @@ asmSV --aligner minimap2 --ref reference.fa \
 
 AsmSV 在每条 contig 上联合评价比对块，根据比对得分、组装序列的未覆盖或重复覆盖长度，以及参考位置、方向和染色体的变化选择比对链。随后，程序从链中确定共线主干。相邻主干比对块作为两侧的锚点，界定组装上的待检片段和参考上的目标位置。两锚点之间偏离主干的比对块构成分支。
 
-- **主干上的局部变异。** AsmSV 提取 CIGAR 中的插入和删除，并复核相邻比对块间的序列差异。对于可直接比较的替换等位序列，先去除相同的两端，再分别判断插入和删除长度是否达到 `--min-sv`。两者均达到阈值时报告 `DELINS`。只有一侧达到阈值时报告 `INS` 或 `DEL`，若另一侧长度非零，则以 `ALLELE_MODEL=REPLACEMENT` 标明完整替换。此时应查看 `INS_LEN` 和 `DEL_LEN`，因为 `SVLEN` 仅表示净长度变化。
+- **主干上的局部变异。** AsmSV 从 CIGAR 提取插入和删除，并检查相邻共线比对片段间的间隙。若组装或参考上的间隙小于 `--gap-tol`（默认 100 bp），程序按净长度变化判断插入或删除。若两侧间隙均达到该阈值，程序进一步比较序列。对于解析为局部替换的等位变异，去除两端相同的序列后，插入和删除均达到 `--min-sv`（默认 30 bp）时报告 `DELINS`。
 - **分支上的重排。** 程序沿 contig 顺序，根据比对到的参考染色体、方向、次序和间隔，将相邻分支比对块按候选来源分组。将组装片段与候选来源区间比较，可定位片段内部的插入或删除。再结合目标边界、片段间的连接及原拷贝是否保留等证据，判定倒位、复制、带来源注释的插入或替换等结构。符合复合变异模板的结构可由一个 `CPX` 父事件及其组件共同表示。
 - **复制来源。** 额外拷贝与保留的原拷贝同向、直接相邻且连接处没有未解释序列时，可报告 `<DUP:TANDEM>`。缺少来源比对时，默认仅检查插入点紧邻的参考序列。使用 `--dup-source-search local` 可在同一染色体上扩大搜索范围，默认半径为 100 kb。搜索半径只影响候选来源的发现，复制类型取决于拷贝的相对位置和方向。
+
+## 结构跨度与净长度
+
+`SVLEN` 的含义取决于 `SVTYPE`。简单倒位用正值表示倒位跨度。`DELINS` 和 `CPX` 用带符号的整数表示等位变异模型的净长度变化，正数表示增加，负数表示减少，零表示长度不变。替换的两侧长度分别见 `INS_LEN` 和 `DEL_LEN`。带 `ALLELE_MODEL=REPLACEMENT` 的 `INS` 或 `DEL` 也保留两侧序列。
+
+例如，在一段 249 bp 的倒位左端插入 1,650 bp，父记录为 `CPX_TYPE=insINV;INV_SPAN=249;EDIT_INS_LEN=1650;SVLEN=1650`。倒位只改变方向。按倒位长度分组应读取 `INV_SPAN`，按复制模板长度分组应读取 `DUP_TEMPLATE_LEN`。对于含额外编辑的倒位、复制或单来源插入，`EDIT_INS_LEN` 和 `EDIT_DEL_LEN` 汇总已报告的编辑长度。连接处的插入可能已计入 `EDIT_INS_LEN`，请勿重复相加。
+
+双来源插入的父记录用 `TEMPLATE_COUNT=2` 标识。`TARGET_INS_LEN` 是内部编辑后实际插入目标位点的片段总长度，`TARGET_DEL_LEN` 是目标位点被替换的参考序列长度。两者之差为 `SVLEN`。子记录的 `SOURCE_SEGMENT_INDEX` 按目标参考正向的排列顺序标识第一个或第二个来源片段。
 
 ## 如何统计等位变异、组件与断点连接
 
@@ -30,7 +38,7 @@ AsmSV 在每条 contig 上联合评价比对块，根据比对得分、组装序
 | --- | --- |
 | 检测到哪些等位变异？ | 查看 `calls.vcf` 中的 `SVTYPE`、`FILTER` 及样本的 `GT`、`FT`。按主记录计数，避免重复累加其他文件中的同一事件。 |
 | 一个复合事件有哪些编辑？ | 用主记录的 ID 匹配 `calls.vcf.components.vcf` 的 `EVENT` 或 `PARENT_EVENT`。结合 `EDIT_CONTEXT` 区分目标位置、连接处和新增拷贝内部的编辑。 |
-| 哪些插入和删除可用于参考坐标下的比较？ | 查看 `calls.vcf.indels.vcf`。例如，串联复制可在该文件中表示为插入。 |
+| 哪些插入和删除可用于参考坐标下的比较？ | 查看 `calls.vcf.indels.vcf`。串联复制可在该文件中表示为插入。`INDEL_PROJECTION=NET_LENGTH` 表示按净长度投影的插入或删除。比较替换序列时请查看主记录或组件记录。 |
 | 哪两个断端相连？ | 在 `calls.vcf.rearrangement_junctions.vcf` 中，用互指的 `MATEID` 识别一对 BND。每对计算为一个连接。`JUNCTION_SCOPE=EVENT` 时，可用主记录的 `EVENT_JUNCTIONS` 关联 `JUNCTION_ID`。 |
 | 哪些区域仍未完整解析？ | 在 `calls.vcf.regions.bed` 按 `REGION_ID` 汇总参考区间。符合条件的区域在主 VCF 中另以 `FILTER=CRR` 标注。 |
 

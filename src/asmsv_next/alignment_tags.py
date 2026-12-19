@@ -70,7 +70,8 @@ def md_tokens(value):
     result = []
     for token in re.findall(r'[0-9]+|\^[A-Za-z]+|[A-Za-z]', value):
         if token.isdigit():
-            if int(token): result.append(('=', int(token)))
+            if int(token):
+                result.append(('=', int(token)))
         elif token.startswith('^'):
             result.append(('D', len(token)-1))
         else:
@@ -85,13 +86,20 @@ def cs_tokens(value):
     for match in pattern.finditer(value):
         if match.start() != cursor:
             raise TagError('Malformed cs')
-        token = match.group(); cursor = match.end()
-        if token[0] == ':': op, n = '=', int(token[1:])
-        elif token[0] == '=': op, n = '=', len(token)-1
-        elif token[0] == '*': op, n = 'X', 1
-        elif token[0] == '+': op, n = 'I', len(token)-1
-        elif token[0] == '-': op, n = 'D', len(token)-1
-        else: op, n = 'N', int(token[3:-2])
+        token = match.group()
+        cursor = match.end()
+        if token[0] == ':':
+            op, n = '=', int(token[1:])
+        elif token[0] == '=':
+            op, n = '=', len(token)-1
+        elif token[0] == '*':
+            op, n = 'X', 1
+        elif token[0] == '+':
+            op, n = 'I', len(token)-1
+        elif token[0] == '-':
+            op, n = 'D', len(token)-1
+        else:
+            op, n = 'N', int(token[3:-2])
         if n <= 0:
             raise TagError('Nonpositive cs operation')
         result.append((op, n))
@@ -116,9 +124,11 @@ class TokenCursor:
                 raise TagError('Difference tag disagrees with CIGAR')
             used = min(length, n-self.offset)
             result.append((op, used))
-            self.offset += used; length -= used
+            self.offset += used
+            length -= used
             if self.offset == n:
-                self.index += 1; self.offset = 0
+                self.index += 1
+                self.offset = 0
         return result
 
     def finish(self):

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "AsmSV"
 version = "1.8.6"
 description = "Assembly-based haplotype-resolved structural variant caller"
 readme = "README.md"
-license = {file = "LICENSE"}
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{name = "WuChuanmin"}]
 requires-python = ">=3.10"
 dependencies = ["pysam>=0.19", "edlib>=1.3.9"]

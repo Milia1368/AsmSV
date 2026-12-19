@@ -1,5 +1,5 @@
 """Candidate source runs and bounded, separately staged within-run edits."""
-import re
+from re import findall
 
 import edlib
 
@@ -15,7 +15,7 @@ def _exact_runs(query, ref, reverse):
     runs = []
     cigar = edlib.align(query[::-1] if reverse else query, ref[::-1] if reverse else ref,
                         mode='NW', task='path')['cigar']
-    for n, op in re.findall(r'(\d+)([=XID])', cigar):
+    for n, op in findall(r'(\d+)([=XID])', cigar):
         length = int(n)
         if op == '=':
             if reverse:

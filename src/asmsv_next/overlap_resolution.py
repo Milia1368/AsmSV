@@ -50,7 +50,8 @@ def choose_cut(a, b, k):
         return None, 'NO_EXACT_CUT_ANCHORS'
     if len(intervals) > SVConfig.SEED_MAX_BLOCKS:
         return None, 'CUT_INTERVAL_BUDGET'
-    score = lambda c: local_aq(a, lo, c) + local_aq(b, c, hi)
+    def score(c):
+        return local_aq(a, lo, c) + local_aq(b, c, hi)
     scored = []
     for start, end in intervals:
         # Zero-query CIGAR deletions can change the score at a run boundary.
@@ -145,7 +146,8 @@ def exact_unchanged_window(blocks, sequence, reference):
         return False
     observed = sequence[q0:q1].upper()
     original = reference.fetch(a.ref_name, min(r0,r1), max(r0,r1)).upper()
-    if a.strand == '-':original = reverse_complement(original)
+    if a.strand == '-':
+        original = reverse_complement(original)
     return set(observed) <= set('ACGT') and observed == original
 
 
@@ -159,8 +161,10 @@ def recover_chain(chain, strand, backbone, name, sequence, reference, haplotype)
     for left, right in zip(sorted(backbone), sorted(backbone)[1:]):
         if right <= left+1:
             continue
-        members=list(range(left+1,right));indices=[left]+members+[right]
-        blocks=[views[i] for i in indices];a,c=blocks[0],blocks[-1]
+        members=list(range(left+1,right))
+        indices=[left]+members+[right]
+        blocks=[views[i] for i in indices]
+        a,c=blocks[0],blocks[-1]
         if not any(x.qe>y.qs for x,y in zip(blocks,blocks[1:])):
             continue
         # Keep the previous exact-homology normalization when it already works.
@@ -192,25 +196,31 @@ def recover_chain(chain, strand, backbone, name, sequence, reference, haplotype)
         try:
             # Existing full-weight MAPQ threshold. MAPQ alone is never proof.
             if any(x.mapq < MAPQ_FULL_WEIGHT_MIN or x.mapq == 255 for x in blocks):
-                audit['reason'] = 'LOW_OR_UNKNOWN_MAPQ'; continue
+                audit['reason'] = 'LOW_OR_UNKNOWN_MAPQ'
+                continue
             # This flag authorizes annotation only, never a successful call.
             audit['high_quality'] = all(x.summary.positional and x.summary.has_evaluated_bases for x in blocks)
             audit['minimum_MAPQ'] = min(x.mapq for x in blocks)
             if len(members)>SVConfig.SEED_MAX_BLOCKS:
-                audit['reason']='MEMBER_BUDGET';continue
+                audit['reason']='MEMBER_BUDGET'
+                continue
             if a.ref_name!=c.ref_name or a.strand!=c.strand:
-                audit['reason']='INCOMPATIBLE_TARGET_ANCHORS';continue
+                audit['reason']='INCOMPATIBLE_TARGET_ANCHORS'
+                continue
             if any(any(run.op == 0 for run in x.score_root.index.local_runs(x.qs, x.qe)) for x in blocks):
-                audit['reason'] = 'UNRESOLVED_MATCH_DIFFERENCES'; continue
+                audit['reason'] = 'UNRESOLVED_MATCH_DIFFERENCES'
+                continue
             if SVConfig.OVERLAP_RESOLUTION == 'inv-only' and not all(
                     x.ref_name == a.ref_name and x.strand != a.strand for x in blocks[1:-1]):
                 # Scope is declared by alignment geometry, never by truth or
                 # a favorable benchmark match. No cuts or full sequence search.
                 audit['annotation_only'] = True
                 if exact_unchanged_window(blocks, sequence, reference):
-                    audit['reason'] = 'REFERENCE_IDENTICAL_COMPLETE_WINDOW';continue
+                    audit['reason'] = 'REFERENCE_IDENTICAL_COMPLETE_WINDOW'
+                    continue
                 audit['recovery_action'] = 'NOT_ATTEMPTED_NON_INV_GEOMETRY'
-                audit['reason'] = 'QUERY_OWNERSHIP_CONFLICT';continue
+                audit['reason'] = 'QUERY_OWNERSHIP_CONFLICT'
+                continue
             ranges = [[x.qs,x.qe] for x in blocks]
             for j,(x,y) in enumerate(zip(blocks,blocks[1:])):
                 if x.qe <= y.qs:
@@ -222,21 +232,27 @@ def recover_chain(chain, strand, backbone, name, sequence, reference, haplotype)
                     continue
                 pair, reason = choose_cut(x, y, k)
                 if reason:
-                    audit['reason'] = reason; break
-                pair['left_block_index']=indices[j];pair['right_block_index']=indices[j+1]
+                    audit['reason'] = reason
+                    break
+                pair['left_block_index']=indices[j]
+                pair['right_block_index']=indices[j+1]
                 pair['reference_overlap_bp'] = max(0,min(x.ref_end,y.ref_end)-max(x.ref_start,y.ref_start)) if x.ref_name==y.ref_name else 0
                 audit['pairs'].append(pair)
                 cut = pair['cut']
                 if not (exact_anchor(x, cut-k, cut, sequence, reference) and exact_anchor(y, cut, cut+k, sequence, reference)):
-                    audit['reason'] = 'ANCHOR_SEQUENCE_DISAGREEMENT'; break
-                ranges[j][1] = cut; ranges[j+1][0] = cut
+                    audit['reason'] = 'ANCHOR_SEQUENCE_DISAGREEMENT'
+                    break
+                ranges[j][1] = cut
+                ranges[j+1][0] = cut
             if audit.get('reason'):
                 continue
             if any(e-s < k for s,e in ranges):
-                audit['reason'] = 'INSUFFICIENT_RETAINED_SEQUENCE'; continue
+                audit['reason'] = 'INSUFFICIENT_RETAINED_SEQUENCE'
+                continue
             clipped = [x.split_at_query_coords(s,e) for x,(s,e) in zip(blocks,ranges)]
             if not all(clipped):
-                audit['reason'] = 'INVALID_CLIPPED_VIEW'; continue
+                audit['reason'] = 'INVALID_CLIPPED_VIEW'
+                continue
             audit.update(boundary_localized=True,
                          proposed_query=[[x.qs, x.qe] for x in clipped],
                          proposed_reference=[[x.ref_name, x.ref_start, x.ref_end, x.strand] for x in clipped])
@@ -246,29 +262,35 @@ def recover_chain(chain, strand, backbone, name, sequence, reference, haplotype)
             q0,q1=clipped[0].qe,clipped[-1].qs
             r0,r1=map_port(clipped[0],q0),map_port(clipped[-1],q1)
             if r0 is None or r1 is None or q1<q0:
-                audit['reason']='UNMAPPED_TARGET_PORT';continue
+                audit['reason']='UNMAPPED_TARGET_PORT'
+                continue
             audit['proposed_target_ports'] = [r0, r1]
             if max(q1-q0,abs(r1-r0))>MAX_LINEAR_BASES:
-                audit['reason']='SEQUENCE_BUDGET';continue
+                audit['reason']='SEQUENCE_BUDGET'
+                continue
             sigma=1 if a.strand=='+' else -1
             if sigma*(r1-r0)>=0:
                 import edlib
                 observed=sequence[q0:q1].upper()
                 unchanged=reference.fetch(a.ref_name,min(r0,r1),max(r0,r1)).upper()
-                if a.strand=='-':unchanged=reverse_complement(unchanged)
+                if a.strand=='-':
+                    unchanged=reverse_complement(unchanged)
                 if not set(observed+unchanged)<=set('ACGT'):
-                    audit['reason']='UNKNOWN_BASES';continue
+                    audit['reason']='UNKNOWN_BASES'
+                    continue
                 bound=sum(n for x in clipped[1:-1] for op,n in x.cigar if op==8 or op in (1,2) and n<SVConfig.MIN_SV_SIZE)
                 distance=edlib.align(observed,unchanged,mode='NW',task='distance',k=bound)['editDistance']
                 audit['reference_equivalence_check']=dict(edit_allowance=bound,edit_distance=distance,negative_means='GREATER_THAN_ALLOWANCE')
                 # edlib may return the exact distance for an empty string even
                 # when it exceeds k, instead of the usual -1 sentinel.
                 if 0<=distance<=bound:
-                    audit['reason']='REFERENCE_EQUIVALENT_WITHIN_SMALL_EDIT_ALLOWANCE';continue
+                    audit['reason']='REFERENCE_EQUIVALENT_WITHIN_SMALL_EDIT_ALLOWANCE'
+                    continue
             # Keep all backbone source coverage: DUP retention can be supported
             # by a different selected block, not just the two local anchors.
             trial_chain=list(views)
-            for i,x in zip(indices,clipped):trial_chain[i]=x
+            for i,x in zip(indices,clipped):
+                trial_chain[i]=x
             trial=Detector(trial_chain,strand,backbone,name,sequence,reference,haplotype)
             trial.check_source_paths=False
             trial.branch(left,right,members)
@@ -288,7 +310,8 @@ def recover_chain(chain, strand, backbone, name, sequence, reference, haplotype)
             if len(members)==1 and any(p.info.get('FRAME')=='INV' for p in trial.parents):
                 audit['sequence_check']=inversion_sequence_check(clipped[1],a.strand,sequence,reference)
                 if not audit['sequence_check']['accepted']:
-                    audit['reason']=audit['sequence_check']['reason'];continue
+                    audit['reason']=audit['sequence_check']['reason']
+                    continue
             for i, block in zip(indices, clipped):
                 views[i] = block
             audit.update(accepted=True, reason='STRUCTURE_TEMPLATE_CANDIDATE', effective_query=[[x.qs,x.qe] for x in clipped],

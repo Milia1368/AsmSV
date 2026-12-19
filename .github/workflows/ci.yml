@@ -37,6 +37,38 @@ jobs:
           for suffix in ("", ".components.vcf", ".indels.vcf", ".rearrangement_junctions.vcf", ".regions.bed"):
               assert records("calls.vcf" + suffix) == records("fasta.vcf" + suffix), suffix
           PY
+      - name: Check CPX target and edit lengths in both VCF profiles
+        run: |
+          python - <<'PY'
+          import tempfile
+          from pathlib import Path
+          import pysam
+          from asmsv_next.structures import SVCandidate
+          from asmsv_next.vcf import write_vcf
+
+          for level in ("minimal", "full"):
+              with tempfile.TemporaryDirectory() as tmp:
+                  dest = Path(tmp) / "lengths.vcf"
+                  events = [
+                      SVCandidate("CPX", "chr1", 100, 1650, "q", dict(
+                          FRAME="INV", CPX_TYPE="insINV", INV_SPAN=249, INS_LEN=1650,
+                          NET_LEN=1650), end=349),
+                      SVCandidate("CPX", "chr1", 500, 900, "q", dict(
+                          FRAME="DUP", CPX_TYPE="DUP", DUP_TEMPLATE_LEN=1000,
+                          DEL_LEN=100, NET_LEN=900), end=1500),
+                      SVCandidate("CPX", "chr1", 2000, 600, "q", dict(
+                          FRAME="MULTISOURCE", CPX_TYPE="COMPLEX", TEMPLATE_COUNT=2,
+                          INS_LEN=700, DEL_LEN=100, NET_LEN=600), end=2100),
+                  ]
+                  write_vcf(events, str(dest), {"chr1": 5000}, None, info_level=level)
+                  with pysam.VariantFile(dest) as vcf:
+                      inv, dup, multi = (dict(row.info) for row in vcf)
+                  assert (inv["INV_SPAN"], inv["EDIT_INS_LEN"], inv["SVLEN"]) == (249, 1650, 1650)
+                  assert (dup["DUP_TEMPLATE_LEN"], dup["EDIT_DEL_LEN"], dup["SVLEN"]) == (1000, 100, 900)
+                  assert multi["TEMPLATE_COUNT"] == 2
+                  assert (multi["TARGET_INS_LEN"], multi["TARGET_DEL_LEN"], multi["SVLEN"]) == (700, 100, 600)
+                  assert not {"EDIT_INS_LEN", "EDIT_DEL_LEN"}.intersection(multi)
+          PY
       - run: python -m pip wheel . --no-deps --wheel-dir /tmp/wheels
 
   release:

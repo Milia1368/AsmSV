@@ -14,21 +14,28 @@ class AlignedSegment:
 
     def __init__(self,from_dict):
         data=from_dict
-        self.q_name=data['q_name'];self.flag=data.get('flag',0)
+        self.q_name=data['q_name']
+        self.flag=data.get('flag',0)
         self.cigar=[tuple(x) for x in data['cigar']]
-        self.ref_name=data['ref_name'];self.ref_start=data['ref_start'];self.ref_end=data['ref_end']
-        self.is_reverse=data.get('is_reverse',False);self.mapq=data.get('mapq',0)
+        self.ref_name=data['ref_name']
+        self.ref_start=data['ref_start']
+        self.ref_end=data['ref_end']
+        self.is_reverse=data.get('is_reverse',False)
+        self.mapq=data.get('mapq',0)
         self.strand=data.get('strand','-' if self.is_reverse else '+')
         self.score_root=data.get('_score_root')
         if self.score_root is None:
             self.score_root=EvidenceRoot(RawAlignment.from_dict(data),SVConfig.CALLER_PRESET.aq)
-        self.qs=data.get('qs',self.score_root.raw.qs);self.qe=data.get('qe',self.score_root.raw.qe)
+        self.qs=data.get('qs',self.score_root.raw.qs)
+        self.qe=data.get('qe',self.score_root.raw.qe)
         self.is_backbone=False
         self._apply_score()
-        if '_score_root' not in data:self._refine_edges()
+        if '_score_root' not in data:
+            self._refine_edges()
 
     def _apply_score(self):
-        p=SVConfig.CALLER_PRESET;self.summary=self.score_root.index.score(self.qs,self.qe)
+        p=SVConfig.CALLER_PRESET
+        self.summary=self.score_root.index.score(self.qs,self.qe)
         self.mapq_factor=p.aq.mapq_factor(self.mapq)
         reward=self.summary.node_reward
         self.reward_rescued=reward is not None and reward<REWARD_FLOOR
@@ -36,25 +43,33 @@ class AlignedSegment:
         # Historical field name: this is the caller's DP node reward, never BAM AS.
         self.as_score=reward*self.mapq_factor if reward is not None and self.mapq_factor is not None else 0.0
         reasons=list(self.score_root.issues)
-        if not SVConfig.MIN_MAPQ<=self.mapq<255:reasons.append('MAPQ_INELIGIBLE')
-        if self.summary.sequence_score is None or not self.summary.has_evaluated_bases or self.mapq_factor is None:reasons.append('UNKNOWN_DIFFERENCES')
-        if self.as_score<=0:reasons.append('NONPOSITIVE_REWARD')
-        if self.qe<=self.qs:reasons.append('EMPTY_QUERY_INTERVAL')
+        if not SVConfig.MIN_MAPQ<=self.mapq<255:
+            reasons.append('MAPQ_INELIGIBLE')
+        if self.summary.sequence_score is None or not self.summary.has_evaluated_bases or self.mapq_factor is None:
+            reasons.append('UNKNOWN_DIFFERENCES')
+        if self.as_score<=0:
+            reasons.append('NONPOSITIVE_REWARD')
+        if self.qe<=self.qs:
+            reasons.append('EMPTY_QUERY_INTERVAL')
         if not self.summary.positional and (self.qs,self.qe)!=(self.score_root.raw.qs,self.score_root.raw.qe):
             reasons.append('UNLOCATED_SLICE_DIFFERENCES')
-        self.rejection_reasons=tuple(sorted(set(reasons)));self.is_valid=not reasons
+        self.rejection_reasons=tuple(sorted(set(reasons)))
+        self.is_valid=not reasons
         self.quality_flags=tuple(x for x in (
             'REWARD_FLOORED' if self.reward_rescued else None,) if x)
 
     def _refine_edges(self):
-        if not self.summary.positional:return
+        if not self.summary.positional:
+            return
         runs=self.score_root.index.local_runs(self.qs,self.qe)
         k=SVConfig.CALLER_PRESET.aq.min_anchor
         first=next((r for r in runs if r.op==7 and min(self.qe,r.qe)-max(self.qs,r.qs)>=k),None)
-        if first is None:return
+        if first is None:
+            return
         last=next(r for r in reversed(runs) if r.op==7 and min(self.qe,r.qe)-max(self.qs,r.qs)>=k)
         start,end=max(self.qs,first.qs),min(self.qe,last.qe)
-        if (start,end)==(self.qs,self.qe):return
+        if (start,end)==(self.qs,self.qe):
+            return
         cigar,rs,re=self.score_root.cigar_view(start,end)
         self.qs,self.qe,self.cigar,self.ref_start,self.ref_end=start,end,cigar,rs,re
         self._apply_score()
@@ -62,7 +77,8 @@ class AlignedSegment:
     def split_at_query_coords(self,start,end):
         start,end=max(start,self.qs),min(end,self.qe)
         bounds=self.score_root.mapped_bounds(start,end)
-        if bounds is None:return None
+        if bounds is None:
+            return None
         start,end=bounds
         cigar,rs,re=self.score_root.cigar_view(start,end)
         return AlignedSegment(dict(q_name=self.q_name,flag=self.flag,cigar=cigar,
@@ -79,7 +95,8 @@ class AlignedSegment:
         cigar=raw.cigar if original else self.cigar
         ref_start=raw.ref_start if original else self.ref_start
         qs,qe=(raw.qs,raw.qe) if original else (self.qs,self.qe)
-        if _geometry is not None:cigar,ref_start,qs,qe=_geometry
+        if _geometry is not None:
+            cigar,ref_start,qs,qe=_geometry
         if not cigar:
             return svs
         curr_ref, curr_bam_seq_idx = (ref_start, 0)

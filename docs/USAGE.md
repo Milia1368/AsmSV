@@ -1,6 +1,6 @@
 # Running AsmSV
 
-AsmSV 1.8.6 calls structural variants from two haplotype-resolved assemblies aligned to the same reference. A calling run requires four arguments. All other caller options are listed below with their defaults. Run `asmSV --help` for the command-line synopsis.
+AsmSV calls structural variants from two haplotype-resolved assemblies aligned to the same reference. A calling run requires four arguments. All other caller options are listed below with their defaults. Run `asmSV --help` for the command-line synopsis.
 
 [Basic command](#basic-command) · [Directories and BAM reuse](#reuse-sorted-bams) · [Calling options](#calling-options) · [Custom scoring](#custom-scoring) · [Troubleshooting](#detailed-evidence-and-troubleshooting)
 
@@ -88,9 +88,9 @@ With `-o calls.vcf.gz`, the main VCF is compressed and companion VCFs retain nam
 | Option | Default | Effect |
 | --- | --- | --- |
 | `--min-mapq N` | 10 | Minimum MAPQ for an alignment to enter path selection. Range 0–254. MAPQ 255 denotes unknown mapping quality. |
-| `--min-sv BP` | 30 | Minimum SV length. For sequence-resolved replacements, AsmSV checks the inserted and deleted lengths separately after trimming matching ends. [Examples](OUTPUT_FORMAT.md#sequence-resolved-replacements) |
+| `--min-sv BP` | 30 | Minimum SV length. A resolved DELINS requires both trimmed lengths to reach this threshold. [Gap and allele examples](OUTPUT_FORMAT.md#sequence-resolved-replacements) |
 | `--min-inv BP` (alias `--min-inv-size`) | Follows `--min-sv` | Minimum span of a standalone inversion. Inversion-containing composite templates have their own criteria. |
-| `--gap-tol BP` | 100 | Gap tolerance for split alignments and local sequence interpretation. Lowering it allows shorter gaps on both the query and reference to enter replacement analysis. Minimum 1. |
+| `--gap-tol BP` | 100 | For adjacent collinear segments, examine a potential replacement when both gaps reach this length. Below it, assess the net gain or loss. Minimum 1. |
 | `--max-ref-gap BP` | 150,000 | Reference-gap limit for the heuristic gap interpretation. Exact sequence models and CIGAR-supported indels are evaluated separately. Minimum 1. |
 | `--max-indel-size BP` | `-1` (off) | Mark INS/DEL longer than the given size with `FILTER=OVERSIZE`. Records at the limit remain within the cap. |
 | `--max-sv BP` | 1,500,000 | Mark duplication-model calls `OVERSIZE` when their added length reaches this threshold. Use `-1` to disable this duplication filter. |

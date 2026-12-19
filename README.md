@@ -11,20 +11,20 @@
 
 AsmSV detects structural variants from two haplotype-resolved genome assemblies aligned to the same reference. It uses collinear alignments to locate variant sites, groups non-collinear alignments by candidate source, and checks sequence differences and breakpoint junctions to resolve inversions, duplications and composite alleles. For incompletely resolved regions, it reports the available local evidence.
 
-**Version 1.8.6** · VCF 4.2 · Annotation schema v11
+**Version 1.8.6** · VCF 4.2 · [Annotation schema v12](docs/ANNOTATION_FIELDS.md) · [GitHub releases](https://github.com/Milia1368/AsmSV/releases)
 
 [Installation](#installation) · [Quick start](#quick-start) · [Usage](docs/USAGE.md) · [Output format](docs/OUTPUT_FORMAT.md) · [中文指南](docs/STRUCTURAL_CALLING_1.8.6_ZH.md)
 
 ## Installation
 
-AsmSV requires Python 3.10 or later. Installing directly from GitHub also requires Git.
+AsmSV requires Python 3.10 or later. To install the current code from GitHub, run the following commands with Git available.
 
 ```bash
-python -m pip install "git+https://github.com/Milia1368/AsmSV.git@v1.8.6"
+python -m pip install "git+https://github.com/Milia1368/AsmSV.git"
 asmSV --version
 ```
 
-To install from source, run `python -m pip install .` in the directory containing `pyproject.toml`.
+For an existing installation, see [update instructions](CHANGELOG.md). For a local installation, run `python -m pip install .` in the directory containing `pyproject.toml`.
 
 The package includes the variant caller (`asmSV`) and the offline browser and exporter (`asmSV-cpx`). To verify the installation, run the [bundled example](docs/USAGE.md#installation-example).
 
@@ -62,7 +62,7 @@ The table lists the primary output files for `-o calls.vcf`.
 | --- | --- |
 | `calls.vcf` | Main structural variant alleles, including composite events. Candidate rearrangement regions (CRRs) are annotated with `FILTER=CRR` and a missing genotype (`./.`). |
 | `calls.vcf.components.vcf` | Local sequence edits linked to their parent events. |
-| `calls.vcf.indels.vcf` | Insertions and deletions expressed relative to the reference, suitable for indel benchmarking. |
+| `calls.vcf.indels.vcf` | Reference-relative insertions and deletions for benchmarking. Use the main or component VCF for both sequences of a replacement. |
 | `calls.vcf.rearrangement_junctions.vcf` | Supported rearrangement junctions and filtered observations of uncertain chromosome switches. Each reciprocal pair of breakend (BND) records represents one junction. |
 | `calls.vcf.regions.bed` | Reference intervals for incompletely resolved regions. Intervals from the same region share a `REGION_ID`. |
 
@@ -73,7 +73,7 @@ A single event can appear in several files. For variant counts, use the main VCF
 | Resource | Scope |
 | --- | --- |
 | [Usage](docs/USAGE.md) | Input requirements, parameters, genotyping modes and BAM cache reuse |
-| [Output format](docs/OUTPUT_FORMAT.md) | Record types, coordinates, event links and [replacement allele lengths](docs/OUTPUT_FORMAT.md#sequence-resolved-replacements) |
+| [Output format](docs/OUTPUT_FORMAT.md) | Record types, coordinates, event links and [allele lengths](docs/OUTPUT_FORMAT.md#interpreting-allele-lengths) |
 | [Annotation fields](docs/ANNOTATION_FIELDS.md) | Field definitions for sources, orientation, genotype and supporting evidence |
 | [Complex variant examples (English)](docs/CSV_EXAMPLES_EN.md) · [中文](docs/CSV_EXAMPLES_ZH.md) | Worked examples of duplications, inversions and sequence replacements |
 | [CRR example (English and Chinese)](docs/CRR_EXAMPLE.md) | Interpretation of an unresolved region and its junction evidence |
@@ -82,9 +82,7 @@ A single event can appear in several files. For variant counts, use the main VCF
 
 ## Citation
 
-If you use this release, please cite the software and report the version and alignment preset.
-
-> AsmSV contributors (2026). [AsmSV, version 1.8.6](https://github.com/Milia1368/AsmSV/tree/v1.8.6) [Computer software]. GitHub.
+Please cite [AsmSV](https://github.com/Milia1368/AsmSV) and report the version printed by `asmSV --version`, the source revision and the alignment preset.
 
 ## Support
 

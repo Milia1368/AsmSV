@@ -4,14 +4,14 @@ import bisect
 import logging
 from typing import List, Dict, Tuple, Set, Optional, Union
 from collections import defaultdict
-import pysam
 from asmsv_next.config import SVConfig
 logger = logging.getLogger(__name__)
 
 def apply_indel_size_policy(calls):
     """Apply an optional reporting cap without inferring another SV type."""
     limit=SVConfig.MAX_INDEL_SIZE
-    if limit==-1:return
+    if limit==-1:
+        return
     for candidate in calls:
         if candidate.type in ('INS','DEL') and candidate.sv_len>limit:
             filters=set(candidate.filter.split(';'))-{'PASS','.'}
@@ -22,7 +22,7 @@ class SVCandidate:
     """
     Data structure representing an identified Structural Variant Candidate.
     """
-    __slots__ = ('raw_type', 'type', 'chrom', 'pos', 'sv_len', 'read_names', 'info', 'filter', 'sources', 'genotype', 'end', 'q_start', 'q_end', 'mateid', 'id','reference_gap','format_data','source_payload')
+    __slots__ = ('raw_type', 'type', 'chrom', 'pos', 'sv_len', 'read_names', 'info', 'filter', 'sources', 'genotype', 'end', 'q_start', 'q_end', 'mateid', 'id','reference_gap','format_data','source_payload','net_indel')
 
     def __init__(self, sv_type: str, chrom: str, pos: int, sv_len: int, read_name: Union[str, Set[str], List[str]], info: Dict=None, end: int=None, filter_str: str=None):
         _base = {}
@@ -50,6 +50,7 @@ class SVCandidate:
         self.q_end: int = 0
         self.reference_gap = None
         self.source_payload = None
+        self.net_indel = None  # Original gap-kernel cut, signed length and forward ALT payload.
         self.mateid: str = ''
         self.id: str = ''
         if end is not None:
@@ -66,10 +67,12 @@ class SVCandidate:
     @staticmethod
     def _normalize_type(raw_type: str) -> str:
         rt = raw_type.upper()
-        if rt == 'REGION':return 'REGION'
+        if rt == 'REGION':
+            return 'REGION'
         if rt == 'DELINS':
             return 'DELINS'
-        if rt == 'CPX':return 'CPX'
+        if rt == 'CPX':
+            return 'CPX'
         if 'CSV' in rt:
             return 'CSV'
         if 'DUP' in rt:
@@ -105,7 +108,8 @@ class SVCandidate:
         ref_val = anchor_base
         alt_val = f'<{self.type}>'
         info_list = [f'SVTYPE={self.type}', f'END={end}']
-        if right_padded:info_list.append('RIGHT_PADDED')
+        if right_padded:
+            info_list.append('RIGHT_PADDED')
         if self.type not in ('BND', 'TRA', 'REGION'):
             val = int(self.info['NET_LEN']) if self.type in ('DELINS','CSV','CPX') and 'NET_LEN' in self.info else -self.sv_len if self.type == 'DEL' else self.sv_len
             info_list.append(f'SVLEN={val}')
@@ -128,7 +132,7 @@ class SVCandidate:
                 # A display threshold must not discard an observed insertion.
                 alt_val = (ins_seq+anchor_base if right_padded else anchor_base+ins_seq) if ins_seq else '<INS>'
             elif self.type == 'DEL':
-                if reference and (use_full_seq or right_padded):
+                if reference and (use_full_seq or right_padded or self.info.get('INDEL_PROJECTION') == 'NET_LENGTH'):
                     deleted_seq = self._safe_fetch_ref(reference, self.chrom, self.pos, self.end)
                     if len(deleted_seq) == self.sv_len:
                         ref_val = deleted_seq + anchor_base if right_padded else anchor_base + deleted_seq
@@ -217,10 +221,12 @@ class BedMaskFilter:
                 fields = line.split()
                 try:
                     start, end = int(fields[1]), int(fields[2])
-                    if not 0 <= start <= end:raise ValueError
+                    if not 0 <= start <= end:
+                        raise ValueError
                 except (IndexError, ValueError) as exc:
                     raise ValueError(f'{self.bed_path}:{number}: expected chromosome and nonnegative BED start <= end') from exc
-                if end > start:intervals[fields[0]].append((start, end))
+                if end > start:
+                    intervals[fields[0]].append((start, end))
         for chrom, coords in intervals.items():
             merged = []
             for start, end in sorted(coords):
@@ -279,7 +285,8 @@ def filter_candidates_by_mask(candidates: List[SVCandidate], mask_filter: BedMas
             parents = sv.info.get('PARENT_EVENT')
             if parents:
                 visible = [p for p in parents.split(',') if p not in masked_parents]
-                if not visible:continue
+                if not visible:
+                    continue
                 sv.info['PARENT_EVENT'] = ','.join(visible)
             kept.append(sv)
         filtered_svs = kept

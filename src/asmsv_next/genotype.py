@@ -2,7 +2,7 @@
 import logging
 import json
 import edlib
-from typing import List, Callable, Dict, Set, Optional
+from typing import List, Callable, Optional
 from collections import defaultdict
 from asmsv_next.structures import SVCandidate
 from asmsv_next.config import SVConfig
@@ -47,9 +47,12 @@ def _match_span_sv(s1: SVCandidate, s2: SVCandidate) -> bool:
     if s1.info.get('ALLELE_MODEL') or s2.info.get('ALLELE_MODEL'):
         return _same_literal_replacement(s1, s2)
     if s1.type=='DUP' and (s1.info.get('TARGET_CHR') or s2.info.get('TARGET_CHR')):
-        if s1.info.get('TARGET_CHR')!=s2.info.get('TARGET_CHR'):return False
-        if abs(s1.info.get('TARGET_POS',-1)-s2.info.get('TARGET_POS',-1))>SVConfig.CLUSTER_POS_TOL:return False
-        if any(s1.info.get(key)!=s2.info.get(key) for key in ('DUP_ORIENT','DUP_MODE')):return False
+        if s1.info.get('TARGET_CHR')!=s2.info.get('TARGET_CHR'):
+            return False
+        if abs(s1.info.get('TARGET_POS',-1)-s2.info.get('TARGET_POS',-1))>SVConfig.CLUSTER_POS_TOL:
+            return False
+        if any(s1.info.get(key)!=s2.info.get(key) for key in ('DUP_ORIENT','DUP_MODE')):
+            return False
     if s1.chrom != s2.chrom:
         return False
     if abs(s1.pos - s2.pos) > SVConfig.CLUSTER_POS_TOL:
@@ -112,9 +115,17 @@ def _match_composite_sv(s1: SVCandidate, s2: SVCandidate) -> bool:
     Matching logic for DELINS and CPX components.
     Checks positional boundaries (POS and END) and compares INS_LEN and DEL_LEN components separately.
     """
-    if s1.type=='DELINS' and s1.info.get('SEQ')!=s2.info.get('SEQ'):return False
+    if s1.type == 'DELINS':
+        payload = s1.info.get('SEQ')
+        if payload != s2.info.get('SEQ'):
+            return False
+        # For a literal replacement the removed interval is part of the allele.
+        # Use the same identity in the main and reference-indel views.
+        if payload and (s1.pos, s1.end) != (s2.pos, s2.end):
+            return False
     if s1.type=='CPX':
-        if any(s1.info.get(k)!=s2.info.get(k) for k in ('CPX_TYPE','CPX_COMPONENTS','STRUCTURE_KEY')):return False
+        if any(s1.info.get(k)!=s2.info.get(k) for k in ('CPX_TYPE','CPX_COMPONENTS','STRUCTURE_KEY')):
+            return False
     if s1.chrom != s2.chrom:
         return False
     if abs(s1.pos - s2.pos) > SVConfig.CLUSTER_POS_TOL:
@@ -226,13 +237,23 @@ def _merge_candidates(cluster: List[SVCandidate]) -> Optional[SVCandidate]:
     new_sv.genotype = gt
     new_sv.info['SUPPORT_H1'] = len(hap_names[0]) or int(has_h1)
     new_sv.info['SUPPORT_H2'] = len(hap_names[1]) or int(has_h2)
+    projected_types = {sv.info['NATIVE_SVTYPE'] for sv in cluster if sv.info.get('INDEL_PROJECTION') == 'NET_LENGTH'}
+    if projected_types:
+        new_sv.info['INDEL_PROJECTION'] = 'NET_LENGTH'
+        if len(projected_types) == 1:
+            new_sv.info['NATIVE_SVTYPE'] = next(iter(projected_types))
+        else:
+            new_sv.info.pop('NATIVE_SVTYPE', None)
     if rep.type=='BND' and any(sv.info.get('IMPRECISE') for sv in cluster):
         new_sv.info.update(IMPRECISE=True,BOUNDARY_STATUS='INFERRED',BOUNDARY_METHOD='LOCAL_AQ_SOURCE_FLANKS')
     for key in ('ATOM_ID','CONTEXT_ID','PARENT_EVENT','REGION_ID','RELOCATION_ID'):
         values={part for sv in cluster for part in str(sv.info.get(key,'')).split(',') if part}
-        if values:new_sv.info[key]=','.join(sorted(values))
-    if any(sv.info.get('ROLE')=='SIMPLE' for sv in cluster):new_sv.info['ROLE']='SIMPLE'
-    elif all(sv.info.get('ROLE')=='COMPONENT' for sv in cluster):new_sv.info['ROLE']='COMPONENT'
+        if values:
+            new_sv.info[key]=','.join(sorted(values))
+    if any(sv.info.get('ROLE')=='SIMPLE' for sv in cluster):
+        new_sv.info['ROLE']='SIMPLE'
+    elif all(sv.info.get('ROLE')=='COMPONENT' for sv in cluster):
+        new_sv.info['ROLE']='COMPONENT'
     new_sv.id = rep.id
     mateids = {sv.mateid for sv in cluster if sv.mateid}
     if len(mateids) == 1:
@@ -250,8 +271,11 @@ def _merge_candidates(cluster: List[SVCandidate]) -> Optional[SVCandidate]:
             if len(proofs)!=1:
                 # Identical inserted alleles do not imply identical retained
                 # sources on both haplotypes. Keep per-haplotype graph evidence.
-                for key in source_fields:new_sv.info.pop(key,None)
-                new_sv.info.pop('SUBTYPE',None);new_sv.info.pop('INS_ORIGIN',None);new_sv.info.pop('SOURCE_SIMILARITY',None)
+                for key in source_fields:
+                    new_sv.info.pop(key,None)
+                new_sv.info.pop('SUBTYPE',None)
+                new_sv.info.pop('INS_ORIGIN',None)
+                new_sv.info.pop('SOURCE_SIMILARITY',None)
                 new_sv.info.update(SOURCE_STATE='UNKNOWN',SOURCE_ISSUE='HAPLOTYPE_SOURCE_NOT_CONSENSUS')
     if rep.type == 'INS':
         longest_seq_sv = min(cluster, key=lambda x: (-len(x.info.get('SEQ', '')), candidate_key(x)))
@@ -287,7 +311,8 @@ def cluster_and_genotype(hap1_svs: List[SVCandidate], hap2_svs: List[SVCandidate
                           ('BND', _match_bnd_tra_sv), ('DELINS', _match_composite_sv),
                           ('CPX', _match_composite_sv)):
         final_results.extend(_core_cluster_logic(clusterable_buckets[sv_type], match))
-    if report:logger.info(f'Genotyping Summary: Input={len(raw_svs)}, Output={len(final_results)}')
+    if report:
+        logger.info(f'Genotyping Summary: Input={len(raw_svs)}, Output={len(final_results)}')
     final_results.sort(key=candidate_key)
     return final_results
 
@@ -305,13 +330,16 @@ def cluster_structural_calls(hap1_svs,hap2_svs):
     groups=defaultdict(lambda:[[],[]])
     for hap,calls in enumerate((hap1_svs,hap2_svs)):
         for c in calls:
-            if c.info.get('ROLE')!='COMPONENT':continue
+            if c.info.get('ROLE')!='COMPONENT':
+                continue
             parents=','.join(sorted({aliases.get(p,p) for p in c.info['PARENT_EVENT'].split(',')}))
             c.info['PARENT_EVENT']=parents
             groups[(parents,c.info.get('ALLELE_CONTEXT','REFERENCE'),c.info.get('SOURCE_SEGMENT_INDEX',0))][hap].append(c)
     result=list(primary)
-    for key,haps in sorted(groups.items()):result.extend(cluster_and_genotype(*haps,report=False))
+    for key,haps in sorted(groups.items()):
+        result.extend(cluster_and_genotype(*haps,report=False))
     logger.info('Scoped component genotyping: groups=%d output=%d',len(groups),len(result)-len(primary))
     for c in primary:
-        if c.info.get('ROLE')=='EVENT':c.info['EVENT']=c.id
+        if c.info.get('ROLE')=='EVENT':
+            c.info['EVENT']=c.id
     return sorted(result,key=candidate_key),aliases

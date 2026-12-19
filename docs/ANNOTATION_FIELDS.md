@@ -6,11 +6,15 @@ This reference groups fields by the biological question they answer. The header 
 
 | Fields | Interpretation |
 | --- | --- |
-| `SVTYPE`, `END`, `SVLEN` | Basic type, reference extent and type-dependent signed length. A DEL has negative SVLEN. For DELINS the net length can be zero. |
+| `SVTYPE`, `END` | Record class and 1-based inclusive reference end. Symbolic alleles usually use the preceding base as POS. |
+| `SVLEN` | Length in bp. A simple INV uses its positive reference span. CPX and DELINS report the signed net change, which can be zero. [Length conventions by type](OUTPUT_FORMAT.md#interpreting-allele-lengths) |
 | `INS_LEN`, `DEL_LEN` | Inserted and deleted lengths of a replacement. Their difference gives the net change. |
-| `ALLELE_MODEL=REPLACEMENT` | Both sequences change, but only one length reaches `--min-sv`. The qualifying side determines `SVTYPE=INS` or `DEL`. [Examples](OUTPUT_FORMAT.md#sequence-resolved-replacements) |
+| `ALLELE_MODEL=REPLACEMENT` | A native INS or DEL retains both sequences of a mixed replacement. Read `INS_LEN` and `DEL_LEN` for the two lengths. [Gap and projection rules](OUTPUT_FORMAT.md#sequence-resolved-replacements) |
+| `INDEL_PROJECTION`, `NATIVE_SVTYPE` | `NET_LENGTH` marks support from a net-length projection in the indels VCF. `NATIVE_SVTYPE` identifies the original type when the projected contributors agree. |
 | `RIGHT_PADDED` | The allele starts at reference cut zero and uses a following reference base as padding. Remove the final base from REF and ALT to recover the edit. |
-| `EDIT_INS_LEN`, `EDIT_DEL_LEN`, `INV_SPAN` | Accompanying edits and inversion span on structural records. A deletion inside an inverted segment does not describe the length of the entire inversion. |
+| `EDIT_INS_LEN`, `EDIT_DEL_LEN` | Reported insertion and deletion lengths accompanying an inversion, duplication or single-source insertion. A deletion in the added copy leaves the original copy intact. See [two-source insertions](#two-source-insertions). |
+| `TARGET_INS_LEN`, `TARGET_DEL_LEN` | For a two-source CPX, the length of the assembled incoming tract after internal edits and the length of the reference sequence replaced at the target. |
+| `INV_SPAN`, `DUP_TEMPLATE_LEN` | Reference length before editing of the inverted segment or duplication template. Exclude flanking deletions and extra junction sequence. Both main VCF profiles include the applicable field on INV- or DUP-based CPX records. |
 | `REF`, `ALT` | Known insertion DNA is written in ALT with its padding base. For a sequence-resolved replacement, REF and ALT contain the reference and replacement alleles. Exclude their shared padding base when measuring lengths. Unknown alleles can remain symbolic. |
 | `RNAMES`, `RESOLUTION`, `FILTER` | Supporting assembly contigs, extent of structural interpretation, and record-level filters. `PARTIAL` can describe a supported junction in an incomplete region. `OVERSIZE` retains the allele type. |
 
@@ -44,7 +48,7 @@ See [filtered local inversions](OUTPUT_FORMAT.md#filtered-local-inversions) for 
 | `CPX_TYPE` | Outer structural pattern. For example, `delINVdel` describes an inversion with flanking deletions. Additional internal edits can coexist. |
 | `CPX_COMPONENTS` | Inventory of component types. Repeated entries are retained. The list alone does not give the order of bases along the ALT allele. |
 | `CPX_INTERVALS` | Typed, 1-based inclusive reference/source intervals when available. An insertion may have no positive-length interval at its target. Read each interval's own type independently of its index in the component list. |
-| `EVENT`, `PARENT_EVENT` | Main parent ID or a list of shared parent IDs for a component. |
+| `EVENT`, `PARENT_EVENT` | On a component, `EVENT` gives one main-record ID. If several parents share the component, `PARENT_EVENT` lists their IDs. Match these values to the main VCF ID column. |
 | `EDIT_CONTEXT` | `REFERENCE` places an edit in a reference framework, `ADDED_DUPLICATE` in the added copy and `DUPLICATION_JUNCTION` at its junction. `INCOMING_SEGMENT` and `SOURCE_JUNCTION` describe the incoming sequence and its junction. |
 | `SOURCE_SEGMENT_INDEX` | For an assigned internal edit of a two-source insertion, 1 or 2 identifies the incoming segment in forward target-reference order. This can reverse raw contig order. |
 | `TEMPLATE_COUNT`, `SOURCE_STATES` | Number of explicitly represented incoming segments and their individual source-copy states in target order. Read them alongside the component's segment index. |
@@ -61,6 +65,12 @@ For example, a DEL with `EDIT_CONTEXT=ADDED_DUPLICATE` removes bases from the **
 | Two source segments inserted successively at one target, with different source chromosomes or orientations | The parent has `CPX_TYPE=COMPLEX`. Read `CPX_INTERVALS` for the source intervals. `COMPLEX` can also describe other CPX alleles that lack a shorter structural label. |
 
 For example, a 300 bp segment from another chromosome inserted with an additional 40 bp at the junction has `CPX_TYPE=INTERCHROMOSOMAL_INSERTION` and `CPX_COMPONENTS=INS,INS`. The first entry represents the incoming segment. The second represents the extra 40 bp, recorded in `.components.vcf` with `EDIT_CONTEXT=SOURCE_JUNCTION`. [Cross-chromosome records and junctions](OUTPUT_FORMAT.md#interchromosomal-rearrangements)
+
+### Two-source insertions
+
+A parent with `TEMPLATE_COUNT=2` describes two source segments joined at one target. The net length change is `TARGET_INS_LEN − TARGET_DEL_LEN`. A modeled insertion with no target loss has `TARGET_DEL_LEN=0`. A deletion at the target can also have a child record. Count that loss only once. Read the component rows for individual edits and `SOURCE_SEGMENT_INDEX` for their assignment to an incoming segment.
+
+For example, suppose the first source spans 300 bp, the second spans 100 bp and the incoming copy of the first segment has a 100 bp deletion. With no loss at the target, the parent reports `TARGET_INS_LEN=300;TARGET_DEL_LEN=0;SVLEN=300`. The child DEL has `SOURCE_SEGMENT_INDEX=1`. Its effect is already included in the assembled length.
 
 ## Genotypes
 
@@ -99,9 +109,9 @@ The fields below are conditional. Use `--vcf-info full` to include fields omitte
 | `BOUNDARY_STATUS`, `OVERLAP_RESOLUTION`, `PARTIAL_REASON` | A template can assign an inferred boundary after overlapping alignments compete for assembly bases. Read the boundary annotation alongside the event FILTER and the junction evidence. |
 | `OVERLAP_QUERY_BP`, `OVERLAP_REF_BP`, `OVERLAP_CUT_SPAN` | Total overlap of the adjusted alignment pairs on the assembly and reference, and the widest span of equally scoring assembly cuts. The last value measures positional ambiguity in bp. |
 | `ANCHOR_SELECTION`, `RECHECK_METHOD` | How the caller chose local anchors or checked sequence. For example, LOCAL_INVERSION identifies selected flanking alignments used to establish a closed inversion. |
-| `JUNCTION_INS_LEN` | Measured sequence inserted at a duplication junction. `EDIT_INS_LEN` on the parent can include other edits. |
+| `JUNCTION_INS_LEN` | Number of bases inserted at a duplication junction. This insertion can already contribute to `EDIT_INS_LEN`. Count it only once. |
 | `TOPOLOGY`, `DUP_MODE`, `DUP_NORMALIZATION` | Copy structure, the relationship of the incoming copy to its source boundary, and any equivalent repositioning used to describe the copy. |
-| `DUP_TEMPLATE_LEN`, `DUP_SEQUENCE_LEN`, `DUP_OCCURRENCE`, `NET_LEN` | Reference template length, observed copy length, edited occurrence in assembly order, and net sequence-length change. Copy-local edits can make these lengths differ. |
+| `DUP_SEQUENCE_LEN`, `DUP_OCCURRENCE`, `NET_LEN` | Observed copy length, affected occurrence in assembly order, and modeled net change. Where available, `NET_LEN` equals `SVLEN` for CPX and DELINS and is zero for a simple inversion. |
 | `SOURCE_SEARCH_SCOPE`, `SOURCE_ISSUE` | Where the caller looked for a source and what prevented assignment. A unique match within the search window may have other matches elsewhere. |
 | `ALLELE_NORMALIZATION`, `ORIGINAL_POS`, `ORIGINAL_SEQUENCE_SHA256` | Track an equivalent allele placement, for example an insertion rotated within a repeat. The original insertion cut and sequence digest identify the pre-normalization representation. |
 | `CHR2`, `POS2`, `STRANDS`, `BND_INSERTION` | Mate chromosome, 1-based mate position, endpoint orientations and any known inserted sequence at a junction. The BND ALT encodes the join in standard VCF notation. |
@@ -109,8 +119,6 @@ The fields below are conditional. Use `--vcf-info full` to include fields omitte
 | `SUPPORT_H1`, `SUPPORT_H2` | Haplotype-specific ALT support in the full profile. These are assembly observations. |
 | `FT=NONREFERENCE_COMPONENT` | The edit belongs to a nonreference occurrence, such as an added copy. Lack of the same context on the other haplotype can leave its component genotype partial. |
 | `FT=NO_ALT_SUPPORT` | The genotype lacks qualifying alternate-allele support. A missing allele in GT should be counted as unknown. |
-
-Read the `##asmsvVersion`, `##asmsvAnnotationSchema`, `##asmsvAnnotationProfile` and `##asmsvView` headers before comparing records from different outputs.
 
 ## Breakpoint coordinates
 

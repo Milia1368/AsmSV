@@ -146,7 +146,8 @@ def _path_evidence(detector, context):
                 # Adjacent overlaps may not consume the same private anchor.
                 upper=bounds[j][1]
                 nxt=j+1
-                if nxt in bounds:upper=min(upper,bounds[nxt][0])
+                if nxt in bounds:
+                    upper=min(upper,bounds[nxt][0])
                 cut=overlap_cut(detector,detector.chain[i],detector.chain[j],bounds[i][0],upper)
                 if cut is None:
                     conflicts.add((i,j))

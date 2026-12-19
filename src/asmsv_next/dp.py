@@ -19,15 +19,19 @@ def oriented(b):
 
 
 def legal(a,b,collinear=False):
-    if not (a.qs<b.qs and a.qe<b.qe): return False
-    if not collinear:return True
-    u,v=oriented(a);x,y=oriented(b)
+    if not (a.qs<b.qs and a.qe<b.qe):
+        return False
+    if not collinear:
+        return True
+    u,v=oriented(a)
+    x,y=oriented(b)
     return a.ref_name==b.ref_name and a.strand==b.strand and u<x and v<y
 
 
 def chromosome_cost(a,b,p):
     base=p.cross_chromosome
-    if not base:return 0.
+    if not base:
+        return 0.
     premium=base*DP_WEAK_TRA_PREMIUM_RATIO
     # One and two boundary budgets, measured in match-equivalent reward units.
     return base+premium*min(1.,max(0.,2-min(a.as_score,b.as_score)/base))
@@ -35,13 +39,15 @@ def chromosome_cost(a,b,p):
 
 def edge_terms(a,b,preset=None):
     p=preset or SVConfig.CALLER_PRESET.dp
-    gq=b.qs-a.qe;overlap=max(0,-gq)
+    gq=b.qs-a.qe
+    overlap=max(0,-gq)
     shared=max(0.0,overlap_reward(a,b.qs,a.qe),overlap_reward(b,b.qs,a.qe)) if overlap else 0.0
     terms=dict(query_gap=p.query_gap*max(0,gq),shared_query=shared,
         excess_overlap=p.excess_overlap_rate*max(0,overlap-DP_EXCESS_OVERLAP_START),
         chromosome_change=0.0,orientation_change=0.0,reference_residual=0.0)
     # Charge every observed boundary; chromosome and orientation can coexist.
-    if a.ref_name!=b.ref_name:terms['chromosome_change']=chromosome_cost(a,b,p)
+    if a.ref_name!=b.ref_name:
+        terms['chromosome_change']=chromosome_cost(a,b,p)
     if a.strand!=b.strand:
         terms['orientation_change']=p.inversion
         if a.ref_name==b.ref_name:
@@ -72,7 +78,8 @@ def transition_cost(a,b,preset=None): return math.fsum(edge_terms(a,b,preset).va
 
 def path_score(blocks,query_length,preset=None):
     p=preset or SVConfig.CALLER_PRESET.dp
-    if not blocks:return -DP_TERMINAL_RATE*query_length
+    if not blocks:
+        return -DP_TERMINAL_RATE*query_length
     return math.fsum([b.as_score for b in blocks]+
         [-transition_cost(a,b,p) for a,b in zip(blocks,blocks[1:])]+
         [-DP_TERMINAL_RATE*blocks[0].qs,-DP_TERMINAL_RATE*(query_length-blocks[-1].qe)])
@@ -88,47 +95,71 @@ class PathResult:
 
 def solve_path(nodes,query_length,*,collinear=False,preset=None):
     p=preset or SVConfig.CALLER_PRESET.dp
-    if type(query_length) is not int or query_length<0:raise ValueError('Invalid contig length')
+    if type(query_length) is not int or query_length<0:
+        raise ValueError('Invalid contig length')
     unique={}
     for b in nodes:
-        if not (b.is_valid and b.as_score>0):continue
+        if not (b.is_valid and b.as_score>0):
+            continue
         if not 0<=b.qs<b.qe<=query_length or not math.isfinite(b.as_score):
             raise ValueError('Invalid DP node coordinates/reward')
         unique.setdefault(node_key(b),b)
     blocks=[unique[key] for key in sorted(unique)]
     del unique
-    scores=[];parents=[];sizes=[];counts=[];evaluated=0
+    scores=[]
+    parents=[]
+    sizes=[]
+    counts=[]
+    evaluated=0
     for j,b in enumerate(blocks):
-        best=b.as_score-DP_TERMINAL_RATE*b.qs;parent=-1;size=1;count=1
+        best=b.as_score-DP_TERMINAL_RATE*b.qs
+        parent=-1
+        size=1
+        count=1
         for i in range(j):
             a=blocks[i]
-            if not legal(a,b,collinear):continue
+            if not legal(a,b,collinear):
+                continue
             evaluated+=1
             value=scores[i]+b.as_score-transition_cost(a,b,p)
-            if value>best:count=counts[i]
-            elif value==best:count=min(2,count+counts[i])
+            if value>best:
+                count=counts[i]
+            elif value==best:
+                count=min(2,count+counts[i])
             if value>best or (value==best and (sizes[i]+1,i)<(size,parent)):
                 best,parent,size=value,i,sizes[i]+1
-        scores.append(best);parents.append(parent);sizes.append(size);counts.append(count)
-    best=-DP_TERMINAL_RATE*query_length;end=-1;count=1
+        scores.append(best)
+        parents.append(parent)
+        sizes.append(size)
+        counts.append(count)
+    best=-DP_TERMINAL_RATE*query_length
+    end=-1
+    count=1
     for i,b in enumerate(blocks):
         value=scores[i]-DP_TERMINAL_RATE*(query_length-b.qe)
-        if value>best:count=counts[i]
-        elif value==best:count=min(2,count+counts[i])
+        if value>best:
+            count=counts[i]
+        elif value==best:
+            count=min(2,count+counts[i])
         if value>best or (value==best and end>=0 and (sizes[i],i)<(sizes[end],end)):
             best,end=value,i
     chosen=[]
-    while end>=0:chosen.append(blocks[end]);end=parents[end]
-    chosen=tuple(reversed(chosen));actual=path_score(chosen,query_length,p)
+    while end>=0:
+        chosen.append(blocks[end])
+        end=parents[end]
+    chosen=tuple(reversed(chosen))
+    actual=path_score(chosen,query_length,p)
     if not math.isclose(actual,best,rel_tol=1e-10,abs_tol=1e-7):
         raise ArithmeticError('DP traceback and objective disagree')
     return PathResult(chosen,actual,evaluated,count>1)
 
 
 def select_backbone(chain,query_length):
-    for b in chain:b.is_backbone=False
+    for b in chain:
+        b.is_backbone=False
     result=solve_path(chain,query_length,collinear=True)
     selected={id(b) for b in result.blocks}
     indices={i for i,b in enumerate(chain) if id(b) in selected}
-    for i in indices:chain[i].is_backbone=True
+    for i in indices:
+        chain[i].is_backbone=True
     return indices,result.blocks[0].strand if result.blocks else '+'

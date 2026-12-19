@@ -162,12 +162,14 @@ def diagram_for_structure(structure):
             internal = [e for e in edits if start <= e['start'] <= e['end'] <= end]
             left = [b for b in outside if b['end']<=start]
             right = [b for b in outside if b['start']>=end]
-            missing = lambda bs:[dict(b,kind='missing') for b in deepcopy(bs)]
+            def missing(blocks):
+                return [dict(b, kind='missing') for b in deepcopy(blocks)]
             # Boundary insertions are placed by their actual query order.
             segments = event.get('segments', [])
             if not segments or any(s['source'][3]==strand for s in segments):
                 raise ValueError('INVERSION_ORIENTATION_UNAVAILABLE')
-            qmin=min(s['query'][0] for s in segments);qmax=max(s['query'][1] for s in segments)
+            qmin=min(s['query'][0] for s in segments)
+            qmax=max(s['query'][1] for s in segments)
             before, after, internal_insertions = [], [], []
             for e in [e for e in edits if e['type']=='INS']:
                 if e['query'][1]<=qmin or e['query'][0]>=qmax:
