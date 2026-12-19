@@ -1,8 +1,10 @@
 # Release changes
 
-## 1.8.6 (main, annotation schema v12, 2026-12-19)
+## 1.8.6 (annotation schema v12, 2026-12-19)
 
-The main branch and the [original v1.8.6 tag](https://github.com/Milia1368/AsmSV/tree/v1.8.6) both report version 1.8.6. The tag retains annotation schema v11. For reproducibility, record the Git commit and the VCF header field `##asmsvAnnotationSchema`. To update an existing installation of 1.8.6 with its dependencies already installed, run `python -m pip install --force-reinstall --no-deps "git+https://github.com/Milia1368/AsmSV.git@main"`.
+The `v1.8.6` tag now points to the release with VCF annotation schema v12. The original 2026-12-16 source is preserved as [v1.8.6dev](https://github.com/Milia1368/AsmSV/tree/v1.8.6dev) at [e1e9c06](https://github.com/Milia1368/AsmSV/commit/e1e9c068257ef639d2433c1b26126b43f05d4b21). Both builds report version 1.8.6. For reproducibility, record the commit and the `##asmsvAnnotationSchema` line in the VCF header.
+
+If you installed the earlier build, reinstall from the current tag with `python -m pip install --force-reinstall --no-deps "git+https://github.com/Milia1368/AsmSV.git@v1.8.6"`. To refresh an existing local Git tag, run `git fetch origin +refs/tags/v1.8.6:refs/tags/v1.8.6 refs/tags/v1.8.6dev:refs/tags/v1.8.6dev`.
 
 - Annotation schema v12 distinguishes a two-source insertion from its individual edits. For these CPX parents, read `TARGET_INS_LEN` and `TARGET_DEL_LEN` for the assembled tract length and target loss. Both INFO profiles expose `TEMPLATE_COUNT=2`. In v11 these two lengths were written as `EDIT_INS_LEN` and `EDIT_DEL_LEN`, with zero values omitted from minimal INFO. Identify historical two-source parents from the full `FRAME=MULTISOURCE` annotation or inspect the source intervals and components. Other CPX structures retain their edit fields.
 - Clarify that `RNAMES` lists supporting assembly contigs.
@@ -11,7 +13,7 @@ The main branch and the [original v1.8.6 tag](https://github.com/Milia1368/AsmSV
 - In the indel VCF, mark eligible replacements projected to one net-length INS or DEL with `INDEL_PROJECTION=NET_LENGTH`. Balanced replacements have no net-length projection. The main and component VCFs retain the native alleles.
 - Improve run cleanup, output locking and the ordering of regional BED rows. The source build requires setuptools 77.0.3 or later.
 
-## 1.8.6 (tag v1.8.6, annotation schema v11, 2026-12-16)
+## 1.8.6dev (archived snapshot, annotation schema v11, 2026-12-16)
 
 - For sequence-resolved replacements, trim shared ends and apply `--min-sv` separately to the inserted and deleted lengths. Mixed alleles classified as INS or DEL retain both sequences and report `ALLELE_MODEL=REPLACEMENT`, `INS_LEN` and `DEL_LEN`. `SVLEN` gives the signed net change.
 - Check small target overlaps in single-source interchromosomal insertions against the local assembly sequence. Preserve both supported junctions and recheck short overlaps next to larger sequence differences.
