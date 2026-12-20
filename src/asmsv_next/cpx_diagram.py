@@ -83,6 +83,137 @@ def group(role, title, tokens, direction='+', **extra):
     return dict(kind='group', role=role, title=title, tokens=tokens, direction=direction, **extra)
 
 
+def target_orientation(context, frame):
+    """Recover a checked inversion's orientation from its original backbone gap."""
+    strand = context.get("target_strand")
+    if frame == "INV" and context.get("exact_inverse_model"):
+        ref = context.get("backbone_gap", {}).get("reference", [])
+        sources = context.get("source_intervals", [])
+        if len(ref) == 4 and len(sources) == 1:
+            chrom, start, end, orientation = sources[0]
+            if (ref[0] != chrom or not ref[1] <= start < end <= ref[2]
+                    or ref[3] not in ("+", "-") or orientation not in ("+", "-")
+                    or orientation == ref[3] or strand not in (None, ref[3])):
+                raise ValueError("CONFLICTING_INVERSION_DIRECTION")
+            strand = ref[3]
+    return strand
+
+
+def aligned_flank(part, context, strand):
+    """Only display bases covered by an explicit collinear homology interval."""
+    spans = []
+    for check in context.get("sequence_checks", []):
+        ref = check.get("reference", [])
+        if (check.get("status") not in ("EXPLAINED", "HOMOLOGY_RESTORED")
+                or len(ref) != 4 or ref[0] != part["chrom"] or ref[3] != strand):
+            continue
+        for q0, q1, r0, r1 in check.get("homologies", []):
+            if q1-q0 != r1-r0 or not 0 <= r0 < r1 <= ref[2]-ref[1]:
+                continue
+            spans.append((ref[1]+r0, ref[1]+r1) if strand == "+"
+                         else (ref[2]-r1, ref[2]-r0))
+    covered = part["start"]
+    for start, end in sorted(spans):
+        if start > covered:
+            break
+        covered = max(end, covered)
+    return covered >= part["end"]
+
+
+def inversion_tokens(bins, edits, start, end, event, context, strand):
+    """Invert the source only. Flanking edits follow forward target coordinates."""
+    segments = event.get("segments", [])
+    reverse = "-" if strand == "+" else "+"
+    if not segments or any(seg["source"][3] != reverse for seg in segments):
+        raise ValueError("INVERSION_ORIENTATION_UNAVAILABLE")
+    qmin = min(seg["query"][0] for seg in segments)
+    qmax = max(seg["query"][1] for seg in segments)
+    left = [b for b in bins if b["end"] <= start]
+    right = [b for b in bins if b["start"] >= end]
+    inner = [b for b in bins if start <= b["start"] and b["end"] <= end]
+    for part in left + right:
+        if not part["deletion_ids"] and not aligned_flank(part, context, strand):
+            raise ValueError("UNEXPLAINED_REFERENCE_FLANK")
+    sides = ([], [], [])
+    for edit in edits:
+        lo, hi = edit["start"], edit["end"]
+        if edit["type"] == "INS":
+            q0, q1 = edit["query"]
+            if q1 <= qmin:
+                side = 0 if strand == "+" else 2
+            elif q0 >= qmax:
+                side = 2 if strand == "+" else 0
+            elif qmin <= q0 < q1 <= qmax:
+                side = 1
+            else:
+                raise ValueError("INSERTION_PLACEMENT_UNAVAILABLE")
+            if (side == 0 and lo > start or side == 2 and lo < end
+                    or side == 1 and not start <= lo <= end):
+                raise ValueError("INSERTION_POSITION_CONFLICT")
+        elif hi <= start:
+            side = 0
+        elif lo >= end:
+            side = 2
+        elif start <= lo < hi <= end:
+            side = 1
+        else:
+            raise ValueError("DELETION_CROSSES_INVERSION_BOUNDARY")
+        sides[side].append(edit)
+
+    def flank(parts, changes):
+        if parts:
+            return altered_tokens(parts, changes, "+", strand)
+        return [insertion(e) for e in sorted(changes, key=lambda e: normalized_key(e["query"], strand))]
+
+    return (flank(left, sides[0]) + altered_tokens(inner, sides[1], "-", strand)
+            + flank(right, sides[2]))
+
+
+def two_source_layout(result, event, sources, strand, edits, atoms):
+    """Keep independent reference loci separate and orient visits in target order."""
+    if len(sources) != 2 or strand not in ("+", "-"):
+        raise ValueError("TWO_SOURCE_ORIENTATION_UNAVAILABLE")
+    # Intervals follow the contig. Component indices already follow the target.
+    ordered = sources if strand == "+" else list(reversed(sources))
+    chrom, start, end = event["reference_span"]
+    info = event["info"]
+    q0, q1 = event["query_span"]
+    if (int(info.get("TEMPLATE_COUNT", 2)) != 2 or start > end or q1 <= q0
+            or int(info.get("TARGET_INS_LEN", info.get("INS_LEN", q1-q0))) != q1-q0
+            or int(info.get("TARGET_DEL_LEN", info.get("DEL_LEN", end-start))) != end-start):
+        raise ValueError("TARGET_LENGTH_CONFLICT")
+    owners = {a["atom_id"]: a.get("info", {}).get("SOURCE_SEGMENT_INDEX") for a in atoms}
+    if set(event.get("components", [])) - owners.keys():
+        raise ValueError("SOURCE_COMPONENT_MISSING")
+    by_source = {1: [], 2: []}
+    for edit in edits:
+        index = owners.get(edit["id"])
+        if index is None and edit["type"] == "DEL" and (
+                edit["chrom"], edit["start"], edit["end"]) == (chrom, start, end):
+            continue
+        if str(index) not in ("1", "2"):
+            raise ValueError("SOURCE_EDIT_ASSIGNMENT_UNAVAILABLE")
+        by_source[int(index)].append(edit)
+    ref, alt = [], []
+    for i, (name, lo, hi, sign) in enumerate(ordered, 1):
+        if lo < 0 or hi <= lo or sign not in ("+", "-"):
+            raise ValueError("INVALID_SOURCE_INTERVAL")
+        local = by_source[i]
+        if any(e["chrom"] != name or not lo <= e["start"] <= e["end"] <= hi for e in local):
+            raise ValueError("EDIT_OUTSIDE_SOURCE")
+        direction = "+" if strand == sign else "-"
+        parts = partition(name, lo, hi, local)
+        for part in parts:
+            part["label"] = f"S{i}" if part["label"] == "S" else f"S{i}{part['label']}"
+        ref.append(group("reference", f"Source {i}", parts, source=[name, lo, hi]))
+        alt.append(group("incoming", f"Segment {i}", altered_tokens(parts, local, direction, strand),
+                         direction))
+    result.update(layout="two_source", ref=ref, alt=alt, target=[chrom, start, end],
+                  incoming_length=q1-q0, target_loss=end-start,
+                  annotations=["Sources are shown separately. ALT follows forward target order. "
+                               "Unassigned bases between segments are omitted."])
+
+
 def diagram_for_structure(structure):
     event, context = structure['event'], structure['context']
     info = event.get('info', {})
@@ -91,16 +222,21 @@ def diagram_for_structure(structure):
                   context_id=event.get('context_id'), summaries=[], projections=[],
                   ref=[], alt=[], notes=[])
     edits = edit_list(structure)
-    names = {'REFERENCE':'发生在参考框架内', 'ADDED_DUPLICATE':'发生在新增拷贝内',
-             'DUPLICATION_JUNCTION':'发生在复制连接处', 'INCOMING_SEGMENT':'发生在插入片段内',
-             'SOURCE_JUNCTION':'发生在来源片段连接处'}
+    names = {'REFERENCE':'on the reference', 'ADDED_DUPLICATE':'within the added copy',
+             'DUPLICATION_JUNCTION':'at the duplication junction', 'INCOMING_SEGMENT':'within the incoming segment',
+             'SOURCE_JUNCTION':'at a source junction'}
     result['summaries'] = [dict(type=e['type'], length=e['length'],
-                                context=e['context'], text=names.get(e['context'], '编辑归属见证据详情'))
+                                context=e['context'], text=names.get(e['context'], 'see the component record'))
                            for e in sorted(edits,key=lambda e:(e['type']!='DEL',e['chrom'],e['start']))]
     result['projections'] = context.get('insertion_projections', [])
     try:
         sources = context.get('source_intervals', [])
-        strand = context.get('target_strand')
+        strand = target_orientation(context, result["frame"])
+        result['target_strand'] = strand
+        if result["frame"] == "MULTISOURCE":
+            two_source_layout(result, event, sources, strand, edits, structure.get("atoms", []))
+            result["status"] = "supported"
+            return result
         if len(sources)!=1 or strand not in ('+', '-'):
             raise ValueError('SOURCE_OR_TARGET_ORIENTATION_UNAVAILABLE')
         chrom, start, end, _ = sources[0]
@@ -122,7 +258,7 @@ def diagram_for_structure(structure):
             if any(e['chrom']!=chrom or not start <= e['start'] <= e['end'] <= end for e in local):
                 raise ValueError('COPY_EDIT_OUTSIDE_SOURCE')
             bins = partition(chrom, start, end, local)
-            result['ref'] = [group('reference', '参考来源', bins, source=[chrom,start,end])]
+            result['ref'] = [group('reference', 'Reference source', bins, source=[chrom,start,end])]
             ordered = sorted(enumerate(segments), key=lambda p:normalized_key(p[1]['query'], strand))
             added_index = next(i for i,(original,_) in enumerate(ordered) if original==occurrence)
             if added_index != (0 if target==start else 1):
@@ -135,11 +271,11 @@ def diagram_for_structure(structure):
                     raise ValueError('RETAINED_SOURCE_NOT_COLLINEAR')
                 parts = altered_tokens(bins, local if role=='added' else [], direction, strand)
                 visits.append((normalized_key(segment['query'],strand), group(role,
-                    '新增拷贝' if role=='added' else '来源保留遍历', parts, direction,
+                    'Added copy' if role=='added' else 'Retained copy', parts, direction,
                     query=segment['query'], measured_length=info.get('DUP_SEQUENCE_LEN') if role=='added' else None)))
             for number, edit in enumerate(junction):
                 visits.append((normalized_key(edit['query'],strand), dict(insertion(edit,'X' if len(junction)==1 else 'X'+str(number+1)),
-                    role='junction', title='复制连接处插入')))
+                    role='junction', title='Junction insertion')))
             result['alt'] = [v for _,v in sorted(visits,key=lambda v:v[0])]
             if info.get('DUP_ORIENT') in ('DIRECT','INVERTED'):
                 expected = '+' if info['DUP_ORIENT']=='DIRECT' else '-'
@@ -153,43 +289,17 @@ def diagram_for_structure(structure):
                 raise ValueError('INVERSION_REFERENCE_BOUNDARIES_UNAVAILABLE')
             if any(e['chrom']!=chrom or not span[1] <= e['start'] <= e['end'] <= span[2] for e in edits):
                 raise ValueError('EDIT_OUTSIDE_REPORTED_FRAME')
-            # Every outside-INV reference base must be explained by a deletion.
             bins = partition(chrom, span[1], span[2], edits + [dict(type='CUT',chrom=chrom,start=start,end=end)])
-            outside = [b for b in bins if b['end']<=start or b['start']>=end]
-            if any(not b['deletion_ids'] for b in outside):
-                raise ValueError('UNEXPLAINED_REFERENCE_FLANK')
-            inner = [b for b in bins if start<=b['start'] and b['end']<=end]
-            internal = [e for e in edits if start <= e['start'] <= e['end'] <= end]
-            left = [b for b in outside if b['end']<=start]
-            right = [b for b in outside if b['start']>=end]
-            def missing(blocks):
-                return [dict(b, kind='missing') for b in deepcopy(blocks)]
-            # Boundary insertions are placed by their actual query order.
-            segments = event.get('segments', [])
-            if not segments or any(s['source'][3]==strand for s in segments):
-                raise ValueError('INVERSION_ORIENTATION_UNAVAILABLE')
-            qmin=min(s['query'][0] for s in segments)
-            qmax=max(s['query'][1] for s in segments)
-            before, after, internal_insertions = [], [], []
-            for e in [e for e in edits if e['type']=='INS']:
-                if e['query'][1]<=qmin or e['query'][0]>=qmax:
-                    preceding = e['query'][1]<=qmin if strand=='+' else e['query'][0]>=qmax
-                    (before if preceding else after).append(e)
-                elif start<=e['start']<=end:
-                    internal_insertions.append(e)
-                else:
-                    raise ValueError('INSERTION_PLACEMENT_UNAVAILABLE')
-            inside_edits=[e for e in internal if e['type']=='DEL']+internal_insertions
-            alt = missing(left)+[insertion(e) for e in before]+altered_tokens(inner,inside_edits,'-',strand)
-            alt += [insertion(e) for e in after]+missing(right)
-            result['ref'] = [group('reference','参考框架',bins,source=span)]
-            result['alt'] = [group('inverted','倒位及耦合编辑',alt,'-', measured_length=event['query_span'][1]-event['query_span'][0])]
+            alt = inversion_tokens(bins, edits, start, end, event, context, strand)
+            result['ref'] = [group('reference','Reference interval',bins,source=span)]
+            result['alt'] = [group('inverted','Inversion and linked edits',alt,'-', measured_length=event['query_span'][1]-event['query_span'][0])]
         else:
             raise ValueError('FRAME_NOT_SUPPORTED_BY_SCHEMATIC')
         result['status']='supported'
-    except (ValueError, KeyError, TypeError, IndexError) as exc:
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+        result['ref'], result['alt'] = [], []
         result['reason']=str(exc)
-        result['notes'].append('现有字段不足以可靠排布此结构；ALT 不自动补推，请查看下方原始证据。')
+        result['notes'].append('See the reported intervals and junctions below for the available evidence.')
     return result
 
 
@@ -216,12 +326,12 @@ def native_copy_diagram(record, structure=None):
             raise ValueError('SOURCE_OR_COPY_ORIENTATION_UNAVAILABLE')
         direction = '+' if orientation=='DIRECT' else '-'
         bins = partition(chrom, start, end, [])
-        reference = group('reference','参考来源', bins, source=[chrom,start,end])
-        retained = group('retained','来源保留遍历',deepcopy(bins))
-        added = group('added','新增拷贝',altered_tokens(bins,[],direction), direction)
+        reference = group('reference','Reference source', bins, source=[chrom,start,end])
+        retained = group('retained','Retained copy',deepcopy(bins))
+        added = group('added','Added copy',altered_tokens(bins,[],direction), direction)
         result.update(source=[chrom,start,end], target=[target_chrom,target], copy_direction=direction,
                       ref=[reference], annotations=[
-                          '原始类型 DUP；' + ('反向复制' if direction=='-' else '同向复制') + '，来源保留，目标处新增拷贝。'])
+                          'DUP · ' + ('inverted copy' if direction=='-' else 'direct copy') + ' at the target with the original source retained.'])
         if chrom==target_chrom and target in (start,end):
             result['alt'] = [added,retained] if target==start else [retained,added]
         else:
@@ -243,7 +353,7 @@ def replacement_diagram(record):
     info=record['info']
     result=dict(status='partial',frame='DELINS',native_type='DELINS',haplotype='VCF',
                 query_name=None,context_id=None,ref=[],alt=[],summaries=[],projections=[],notes=[],
-                annotations=['同一局部替换的 DEL＋INS 表达；不声称唯一编辑分解或两个独立突变。'])
+                annotations=['The deletion and insertion describe one local replacement.'])
     try:
         deleted,inserted=int(info['DEL_LEN']),int(info['INS_LEN'])
         start,end=allele_cuts(record)
@@ -252,12 +362,12 @@ def replacement_diagram(record):
         token=dict(label='D',kind='segment',chrom=record['chrom'],start=start,end=end,
                    length=deleted,direction='+',deletion_ids=['replacement'])
         edit=dict(id='replacement',length=inserted,context='REFERENCE')
-        result.update(status='supported',ref=[group('reference','被替换的参考片段',[token],
+        result.update(status='supported',ref=[group('reference','Replaced reference sequence',[token],
                                                     source=[record['chrom'],start,end])],
-                      alt=[group('replacement','DEL＋INS · 局部替换',
+                      alt=[group('replacement','Local replacement',
                                  [dict(token,kind='missing'),insertion(edit)])],
-                      summaries=[dict(type='DEL',length=deleted,text='局部替换中的参考缺失'),
-                                 dict(type='INS',length=inserted,text='同一替换中的新增序列')])
+                      summaries=[dict(type='DEL',length=deleted,text='reference sequence removed'),
+                                 dict(type='INS',length=inserted,text='sequence introduced by the same replacement')])
     except (KeyError,ValueError,TypeError) as exc:
         result['reason']=str(exc)
     return result

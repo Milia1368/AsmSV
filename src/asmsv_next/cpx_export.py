@@ -375,21 +375,21 @@ def main(argv=None):
 
 
 HTML = r'''<!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AsmSV · CSV browser</title>
 <style>
 :root{font-family:system-ui,sans-serif;color:#182b42;background:#f4f6fa}*{box-sizing:border-box}body{margin:0}
 header{background:#142c48;color:white;padding:18px 28px}h1{font-size:23px;margin:0 0 8px}p{line-height:1.65}
-header p{margin:0;color:#d8e4f1;font-size:13px}.layout{display:grid;grid-template-columns:255px minmax(0,1fr);gap:20px;padding:22px}
+header p{margin:0;color:#d8e4f1;font-size:13px}.layout{display:grid;grid-template-columns:255px minmax(0,1fr);gap:20px;max-width:1680px;margin:0 auto;padding:22px}
 aside{align-self:start;position:sticky;top:16px}input{width:100%;padding:12px;border:1px solid #b6c4d4;border-radius:8px}
 #list{max-height:76vh;overflow:auto;margin-top:12px}button{font:inherit;cursor:pointer}#list button{display:block;width:100%;text-align:left;
 padding:12px;background:white;border:1px solid #dbe2ec;border-radius:7px;margin:0 0 7px;overflow-wrap:anywhere;font-size:12px}
-#list button.active{border:2px solid #227ba1;background:#effaff}article{min-width:0}.card{background:white;border:1px solid #dbe2ec;border-radius:10px;padding:20px;margin-bottom:16px}
+#list button.active{border-color:#247875;box-shadow:inset 4px 0 #247875;background:#f0faf8}#list button:hover{border-color:#247875}article{min-width:0}.card{background:white;border:1px solid #dbe2ec;border-radius:10px;padding:20px;margin-bottom:16px}
 h2{font-size:18px;margin:0 0 12px}h3{font-size:15px;margin:20px 0 10px}.mono,code{font-family:ui-monospace,monospace;overflow-wrap:anywhere}
 .muted{font-size:13px;color:#52677d}.notice{background:#fff6df;border-left:4px solid #d79820;padding:10px 14px;line-height:1.7;font-size:13px}
 .badge{display:inline-block;background:#e6f3f7;border-radius:5px;padding:5px 8px;margin:0 7px 7px 0;font-size:13px}
 table{border-collapse:collapse;width:100%;font-size:12px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid #e4eaf1;overflow-wrap:anywhere}
-.scroll{overflow-x:auto}svg{display:block;min-width:650px;width:100%;background:#fafcff;border-radius:8px;margin-bottom:12px;font-size:12px;fill:#233e58}svg text{font-family:system-ui,sans-serif}
+.scroll{overflow-x:auto}svg{display:block;min-width:650px;width:100%;background:#fafcff;border-radius:8px;margin-bottom:12px;font-size:13px;fill:#233e58}svg text{font-family:system-ui,sans-serif}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;max-height:500px;overflow:auto;background:#f5f7fa;padding:12px}summary{cursor:pointer}
 .event-title{font-size:25px;font-weight:750;letter-spacing:-.4px;margin:9px 0 15px}.event-id{font-size:12px;color:#6b7b8d;font-weight:400}
 .allele-panel{margin:20px -4px 8px;padding:16px 4px 8px;border-top:1px solid #e4eaf1}.allele-panel h3{margin:0 12px 6px;font-size:16px}.allele-panel>p{margin:0 12px 10px}
@@ -401,8 +401,8 @@ svg.alleleplot{min-width:1000px;background:white;margin:0;max-width:none}
 .evidence>summary{font-weight:600;color:#52677d}.evidence>summary::marker{color:#8699ac}.evidence .card{box-shadow:none;border-color:#e7edf3}
 @media(max-width:850px){.layout{grid-template-columns:1fr;padding:12px}aside{position:static}#list{max-height:200px}header{padding:18px}}
 </style>
-<header><h1>AsmSV · CSV 结构对照</h1><p>复合结构的 REF／ALT、来源与目标；保留原始 SVTYPE</p></header>
-<div class="layout"><aside><input id="search" aria-label="搜索事件" placeholder="搜索 ID、染色体、类型或组件…"><p id="count" class="muted"></p><nav id="list"></nav></aside>
+<header><h1>AsmSV · Complex structural variants</h1><p>Explore allele structure, source intervals and breakpoint junctions.</p></header>
+<div class="layout"><aside><input id="search" aria-label="Search events" placeholder="Search ID, chromosome or type"><p id="count" class="muted"></p><nav id="list"></nav></aside>
 <article id="detail"></article></div>
 <script id="data" type="application/json">/*CPX_DATA*/</script>
 <script>
@@ -413,76 +413,84 @@ function node(tag,text,parent,cls){const e=document.createElement(tag);if(text!=
 function shape(svg,tag,attrs,text){const e=document.createElementNS(NS,tag);for(const[k,v]of Object.entries(attrs))e.setAttribute(k,v);if(text!==undefined)e.textContent=text;svg.append(e);return e;}
 function canvas(parent,height){const box=node('div',undefined,parent,'scroll'),s=document.createElementNS(NS,'svg');s.setAttribute('viewBox',`0 0 940 ${height}`);s.setAttribute('role','img');box.append(s);return s;}
 function table(parent,heads,rows){const box=node('div',undefined,parent,'scroll'),t=node('table',undefined,box),h=node('tr',undefined,node('thead',undefined,t));heads.forEach(x=>node('th',x,h));const b=node('tbody',undefined,t);rows.forEach(r=>{const tr=node('tr',undefined,b);r.forEach(x=>node('td',String(x??'.'),tr));});}
-function formats(samples){return Object.entries(samples).map(([s,v])=>s+': '+Object.entries(v).map(([k,x])=>k+'='+x).join(' ')).join('；')||'无样本字段';}
+function formats(samples){return Object.entries(samples).map(([s,v])=>s+': '+Object.entries(v).map(([k,x])=>k+'='+x).join(' ')).join(' · ')||'No sample fields';}
 const colors={INV:'#7659b4',DEL:'#c66565',DUP:'#398d9b',INS:'#cc933e'};
-const contextNames={REFERENCE:'原位参考编辑',ADDED_DUPLICATE:'新增拷贝内编辑',DUPLICATION_JUNCTION:'复制连接处编辑',INCOMING_SEGMENT:'插入片段内编辑',SOURCE_JUNCTION:'来源片段连接处编辑'};
-const classNames={COMPOSITE:'复合结构（未细分）',INV_WITH_EDITS:'倒位伴随编辑',DUP_WITH_EDITS:'复制伴随编辑',MULTISOURCE_INSERTION:'多来源插入',REPLACEMENT:'DEL＋INS 替换',INVERTED_DUPLICATION:'倒向复制',DISPERSED_DUPLICATION:'分散复制',INVERTED_DISPERSED_DUPLICATION:'倒向分散复制'};
-function eventLabel(e){const i=e.main.info;if(e.main.type==='CPX')return 'CPX 类型 · '+(i.CPX_TYPE||'COMPLEX');if(e.main.type==='DELINS')return 'DELINS · DEL ＋ INS';return 'DUP · '+(i.DUP_TYPE||'')+(i.DUP_ORIENT?' · '+i.DUP_ORIENT:'');}
-function renderList(){const q=$('search').value.toLowerCase();const filtered=all.filter(e=>JSON.stringify([e.id,e.csv_class,e.main.chrom,e.main.info,e.components.map(c=>c.id)]).toLowerCase().includes(q));$('count').textContent=`显示 ${filtered.length} / ${all.length} 个 ${data.scope==='cpx'?'CPX':'CSV'}`;$('list').replaceChildren();if(!filtered.some(e=>e.id===current)){current=filtered[0]?.id;renderDetail();}filtered.forEach(e=>{const b=node('button',e.main.chrom+':'+e.main.pos+' · '+eventLabel(e)+'\n'+e.id,$('list'),e.id===current?'active':'');b.onclick=()=>{current=e.id;renderList();renderDetail();};});}
+const contextNames={REFERENCE:'Reference interval',ADDED_DUPLICATE:'Within the added copy',DUPLICATION_JUNCTION:'Duplication junction',INCOMING_SEGMENT:'Incoming segment',SOURCE_JUNCTION:'Source junction'};
+const classNames={COMPOSITE:'Composite allele',INV_WITH_EDITS:'Inversion with edits',DUP_WITH_EDITS:'Duplication with edits',MULTISOURCE_INSERTION:'Multi-source insertion',REPLACEMENT:'Local replacement',INVERTED_DUPLICATION:'Inverted duplication',DISPERSED_DUPLICATION:'Dispersed duplication',INVERTED_DISPERSED_DUPLICATION:'Inverted dispersed duplication'};
+function eventLabel(e){const i=e.main.info;if(e.main.type==='CPX')return i.CPX_TYPE?'CPX · '+i.CPX_TYPE:'CPX';if(e.main.type==='DELINS')return 'DELINS · Replacement';return ['DUP',i.DUP_TYPE||i.SUBTYPE,i.DUP_ORIENT].filter(Boolean).join(' · ');}
+function renderList(){const q=$('search').value.toLowerCase();const filtered=all.filter(e=>JSON.stringify([e.id,e.csv_class,e.main.chrom,e.main.info,e.components.map(c=>c.id)]).toLowerCase().includes(q));$('count').textContent=`Showing ${filtered.length} / ${all.length} ${data.scope==='cpx'?'CPX':'CSV'}`;$('list').replaceChildren();if(!filtered.some(e=>e.id===current)){current=filtered[0]?.id;renderDetail();}filtered.forEach(e=>{const b=node('button',e.main.chrom+':'+e.main.pos+' · '+eventLabel(e)+'\n'+e.id,$('list'),e.id===current?'active':'');b.onclick=()=>{current=e.id;renderList();renderDetail();};});}
 function intervalPlot(parent,intervals){const rows=intervals.map(v=>{const m=/^([^_]+)_(.+):(\d+)-(\d+)$/.exec(v);return m?{kind:m[1],chr:m[2],a:Number(m[3]),b:Number(m[4])}:null;}).filter(Boolean);if(!rows.length)return;
- const s=canvas(parent,50+rows.length*58);shape(s,'text',{x:18,y:21},'CPX_INTERVALS · 1-based inclusive；此图不是 ALT 路径');
+ const s=canvas(parent,50+rows.length*58);shape(s,'text',{x:18,y:21},'CPX_INTERVALS · 1-based inclusive · Reference intervals only');
  rows.forEach((r,i)=>{const group=rows.filter(x=>x.chr===r.chr),a=Math.min(...group.map(x=>x.a)),b=Math.max(...group.map(x=>x.b)),scale=x=>300+(x-a)/Math.max(1,b-a)*590,y=51+i*58;
  shape(s,'text',{x:18,y:y+4},r.kind+' · '+r.chr+':'+r.a+'–'+r.b);shape(s,'line',{x1:300,y1:y,x2:890,y2:y,stroke:'#d8e1ec','stroke-width':2});
  shape(s,'rect',{x:scale(r.a),y:y-10,width:Math.max(3,scale(r.b)-scale(r.a)),height:20,rx:4,fill:colors[r.kind]||'#647e98'});});}
 function alleleDiagram(parent,event,model,index){
  const panel=node('section',undefined,parent,'allele-panel');
- node('h3',`REF / ALT · ${model.haplotype||'结构示意'}`,panel);
- node('p',model.query_name||'未提供结构证据',panel,'muted');
+ node('h3',`REF / ALT · ${model.haplotype||'Allele schematic'}`,panel);
+ if(model.query_name)node('p',model.query_name,panel,'muted');
  const wrap=node('div',undefined,panel,'scroll'),s=document.createElementNS(NS,'svg');
+ const maxTokens=Math.max(1,...[...(model.ref||[]),...(model.alt||[])].map(g=>g.tokens?.length||1));
+ if(maxTokens>6)s.style.minWidth=Math.max(1160,200*maxTokens)+'px';
  s.setAttribute('viewBox','0 0 1160 415');s.setAttribute('class','alleleplot');s.setAttribute('role','img');
- s.setAttribute('aria-label','REF 与 ALT 的结构对照');s.setAttribute('font-family','system-ui,sans-serif');s.setAttribute('font-size','13');s.dataset.status=model.status;wrap.append(s);
+ s.setAttribute('aria-label','Reference and alternate allele structures');s.setAttribute('font-family','system-ui,sans-serif');s.setAttribute('font-size','13');s.dataset.status=model.status;wrap.append(s);
  const text=(x,y,t,attrs={})=>shape(s,'text',{x,y,...attrs},t);
  const line=(x1,y1,x2,y2,attrs={})=>shape(s,'line',{x1,y1,x2,y2,stroke:'#a8b8c9','stroke-width':2,...attrs});
  const tip=(el,t)=>{const title=document.createElementNS(NS,'title');title.textContent=t;el.append(title);};
  const num=n=>Number(n).toLocaleString('en-US');
  function flank(label,x,y){shape(s,'rect',{x,y:y-19,width:52,height:38,rx:6,fill:'#edf1f5'});text(x+26,y+5,label,{'text-anchor':'middle','font-weight':700,fill:'#64758a'});}
  const ry=108,ay=284;
- text(14,ry-2,'REF',{'font-size':19,'font-weight':750,fill:'#294d7b'});text(14,ry+18,'参考',{'font-size':12,fill:'#7d8c9b'});
- text(14,ay-2,'ALT',{'font-size':19,'font-weight':750,fill:'#24745e'});text(14,ay+18,'变异',{'font-size':12,fill:'#7d8c9b'});
- for(const y of [ry,ay]){line(118,y,1105,y,{stroke:'#d3dce5','stroke-width':2.5});flank('L',105,y);flank('R',1083,y);}
+ text(14,ry-2,'REF',{'font-size':19,'font-weight':750,fill:'#294d7b'});text(14,ry+18,'Reference',{'font-size':12,fill:'#7d8c9b'});
+ text(14,ay-2,'ALT',{'font-size':19,'font-weight':750,fill:'#24745e'});text(14,ay+18,'Alternate',{'font-size':12,fill:'#7d8c9b'});
+ for(const y of model.layout==='two_source'?[ay]:[ry,ay]){line(118,y,1105,y,{stroke:'#d3dce5','stroke-width':2.5});flank('L',105,y);flank('R',1083,y);}
  if(model.status==='supported'&&model.layout==='source_target'){
   // Draw two explicit loci. Their separation is not a physical-scale axis.
   s.replaceChildren();
   text(16,ry+5,'REF',{'font-size':19,'font-weight':750,fill:'#294d7b'});text(16,ay+5,'ALT',{'font-size':19,'font-weight':750,fill:'#24745e'});
   const[sc,ss,se]=model.source,[tc,tp]=model.target;
-  text(330,35,'来源：'+sc+':'+num(ss+1)+'–'+num(se),{'text-anchor':'middle','font-weight':600});
-  text(890,35,'目标：'+tc+':'+num(tp)+'（端口）',{'text-anchor':'middle','font-weight':600});
+  text(330,35,'Source '+sc+':'+num(ss+1)+'–'+num(se),{'text-anchor':'middle','font-weight':600});
+  text(890,35,'Target '+tc+':'+num(tp)+' (cut)',{'text-anchor':'middle','font-weight':600});
   const copyArrow=(x,y,reverse,added)=>{const w=230,head=17,d=reverse?`M${x+w},${y-23}H${x+head}L${x},${y}L${x+head},${y+23}H${x+w}Z`:`M${x},${y-23}H${x+w-head}L${x+w},${y}L${x+w-head},${y+23}H${x}Z`;
    shape(s,'path',{d,fill:added?'#e0f3e9':'#e3ecfa',stroke:added?'#287b58':'#386697','stroke-width':1.4,'data-role':added?'added':'retained','data-direction':reverse?'-':'+'});
    text(x+w/2,y+6,'S '+(reverse?'−':'+'),{'text-anchor':'middle','font-size':18,'font-weight':700,fill:added?'#287b58':'#386697'});};
   for(const y of[ry,ay]){line(130,y,535,y);flank('L',120,y);flank('R',520,y);line(690,y,1090,y);flank('L',680,y);flank('R',1080,y);}
   copyArrow(215,ry,false,false);copyArrow(215,ay,false,false);copyArrow(775,ay,model.copy_direction==='-',true);
-  text(890,ry-20,'参考目标位置',{'text-anchor':'middle',fill:'#7d8c9b'});
-  shape(s,'path',{d:`M445,${ry+24} C560,190 700,190 890,${ay-35}`,fill:'none',stroke:'#a9bfd8','stroke-width':1.6,'stroke-dasharray':'5 5'});
-  text(330,ay+66,'来源保留',{'text-anchor':'middle',fill:'#386697'});
-  text(890,ay-47,'DUP · '+(model.copy_direction==='-'?'反向新增拷贝 ←':'同向新增拷贝 →'),{'text-anchor':'middle',fill:'#287b58','font-weight':650});
+  text(890,ry-20,'Reference target',{'text-anchor':'middle',fill:'#7d8c9b'});
+  shape(s,'path',{d:`M445,${ry+65} C560,190 700,190 890,${ay-35}`,fill:'none',stroke:'#a9bfd8','stroke-width':1.6,'stroke-dasharray':'5 5'});
+  text(330,ay+66,'Original copy retained',{'text-anchor':'middle',fill:'#386697'});
+  text(890,ay-47,'DUP · '+(model.copy_direction==='-'?'Inverted copy ←':'Direct copy →'),{'text-anchor':'middle',fill:'#287b58','font-weight':650});
   text(890,ay+66,num(se-ss)+' bp',{'text-anchor':'middle',fill:'#287b58'});
-  text(110,407,'来源与目标分开示意；不按两地距离拉伸，也不将反向复制虚构为另一条独立 INV。',{'font-size':11,fill:'#8291a1'});
+  text(110,407,'The source and target are shown separately. Distances are schematic.',{'font-size':12,fill:'#566e84'});
  }else if(model.status!=='supported'){
-  shape(s,'rect',{x:250,y:ry-20,width:570,height:40,rx:5,fill:'#dce8fa'});text(535,ry+5,'已报告的参考框架',{'text-anchor':'middle'});
-  shape(s,'rect',{x:250,y:ay-22,width:570,height:44,rx:5,fill:'#f8fafb',stroke:'#a4b2c0','stroke-dasharray':'6 5'});
-  text(535,ay+5,'ALT 相对排布待核对',{'text-anchor':'middle',fill:'#718397'});
-  text(200,365,'当前证据不足以可靠画出完整片段顺序；请展开下方证据查看已报告的区间与连接。',{fill:'#8b6a30'});
+  shape(s,'rect',{x:210,y:ry-20,width:740,height:40,rx:5,fill:'#dce8fa'});text(580,ry+5,'Reported reference interval',{'text-anchor':'middle'});
+  shape(s,'rect',{x:210,y:ay-22,width:740,height:44,rx:5,fill:'#f8fafb',stroke:'#a4b2c0','stroke-dasharray':'6 5'});
+  text(580,ay+5,'Allele order unresolved',{'text-anchor':'middle',fill:'#718397'});
+  text(580,365,'See the intervals and junctions below for the available evidence.',{fill:'#8b6a30','text-anchor':'middle'});
  }else{
-  const weight=t=>t.kind==='missing'?.32:t.kind==='insertion'?1.5:1;
+  const weight=t=>t.kind==='missing' ? 0.8 : t.kind==='insertion' ? 1.2 : 1;
+  const two=model.layout==='two_source';
+  if(two){
+    const [chrom,start,end]=model.target;
+    const site=start===end?chrom+' cut '+num(start):chrom+':'+num(start+1)+'–'+num(end);
+    text(610,202,'Target site  ·  '+site+'   ·   Incoming tract  '+num(model.incoming_length)+' bp   ·   Target loss  '+num(model.target_loss)+' bp',{'text-anchor':'middle',fill:'#365266','font-weight':650});
+  }
   const gw=g=>g.kind==='insertion'?1.6:Math.max(1.65,g.tokens.reduce((v,t)=>v+weight(t),0)+.25);
   const items=model.alt,total=items.reduce((v,g)=>v+gw(g),0),gap=22,available=890-gap*(items.length-1);
   let cursor=178;const placements=items.map(g=>{const p={g,x:cursor,w:available*gw(g)/total};cursor+=p.w+gap;return p;});
   const retained=placements.find(p=>p.g.role==='retained');
   const reference=model.ref[0],rp=retained?{g:reference,x:retained.x,w:retained.w}:{g:reference,x:178,w:890};
   const added=placements.find(p=>p.g.role==='added');
-  if(added){shape(s,'path',{d:`M${rp.x+rp.w/2},${ry+24} C${rp.x+rp.w/2},190 ${added.x+added.w/2},185 ${added.x+added.w/2},${ay-46}`,
-   fill:'none',stroke:'#b5c8df','stroke-width':1.8,'stroke-dasharray':'5 5'});text((rp.x+rp.w/2+added.x+added.w/2)/2,197,'复制来源',{'text-anchor':'middle',fill:'#7895b8','font-size':12});}
+  if(added){shape(s,'path',{d:`M${rp.x+rp.w/2},${ry+65} C${rp.x+rp.w/2},190 ${added.x+added.w/2},185 ${added.x+added.w/2},${ay-65}`,
+   fill:'none',stroke:'#b5c8df','stroke-width':1.8,'stroke-dasharray':'5 5'});}
   function draw(p,y){const{g,x,w}=p;
    if(g.kind==='insertion'){
     shape(s,'rect',{x,y:y-22,width:w,height:44,rx:8,fill:'#fff0cf',stroke:'#d69b3c','stroke-width':1.5,'data-role':g.role||'insertion'});
     text(x+w/2,y+6,g.label,{'text-anchor':'middle','font-size':20,'font-weight':750,fill:'#9c661a'});
     text(x+w/2,y-44,'INS '+num(g.length)+' bp',{'text-anchor':'middle','font-weight':650,fill:'#aa6b0c'});
-    text(x+w/2,y+56,g.title||'插入',{'text-anchor':'middle',fill:'#aa6b0c','font-size':12});
+    text(x+w/2,y+56,g.title||'Insertion',{'text-anchor':'middle',fill:'#aa6b0c','font-size':12});
     return;
    }
-   const role=g.role,bg=role==='added'?'#e0f3e9':role==='inverted'?'#ece5f7':'#e3ecfa';
-   const ink=role==='added'?'#287b58':role==='inverted'?'#7855a6':'#386697';
+   const role=g.role,bg=['incoming','added'].includes(role)?'#e0f3e9':role==='inverted'?'#ece5f7':'#e3ecfa';
+   const ink=['incoming','added'].includes(role)?'#287b58':role==='inverted'?'#7855a6':'#386697';
    const groupNode=shape(s,'g',{'data-role':role});
    shape(groupNode,'rect',{x:x-7,y:y-30,width:w+14,height:60,rx:9,fill:bg,opacity:.38});
    const sum=g.tokens.reduce((v,t)=>v+weight(t),0),unit=(w-5*(g.tokens.length-1))/sum;
@@ -492,71 +500,82 @@ function alleleDiagram(parent,event,model,index){
      line(cx-5,y-15,cx+5,y+15,{stroke:'#cb5c61','stroke-width':2.5});line(cx+5,y-15,cx-5,y+15,{stroke:'#cb5c61','stroke-width':2.5});
      text(cx,y-31,'Δ'+t.label,{'text-anchor':'middle',fill:'#b74d55','font-size':12});
      const mark=shape(groupNode,'rect',{x:left,y:y-23,width:tw,height:46,fill:'transparent','data-kind':'missing','data-label':t.label});
-     tip(mark,'DEL '+t.length+' bp；'+(role==='added'?'新增拷贝缺少 ':'缺少 ')+t.label);
+     tip(mark,'DEL '+t.length+' bp · '+(role==='added'?'Added copy lacks ':'Missing ')+t.label);
      line(cx,y+20,cx,y+46,{stroke:'#c96b70','stroke-width':1.2});
      text(cx,y+66,'DEL '+num(t.length)+' bp',{'text-anchor':'middle',fill:'#b74d55','font-size':12});
     }else if(t.kind==='insertion'){
      const el=shape(groupNode,'rect',{x:left,y:y-20,width:tw,height:40,rx:6,fill:'#fff0cf',stroke:'#d69b3c','data-kind':'insertion'});
-     text(cx,y+5,t.label,{'text-anchor':'middle',fill:'#a66c16','font-weight':700});tip(el,'INS '+t.length+' bp；'+(contextNames[t.context]||'框架内插入'));
+     text(cx,y+5,t.label,{'text-anchor':'middle',fill:'#a66c16','font-weight':700});tip(el,'INS '+t.length+' bp · '+(contextNames[t.context]||'Internal insertion'));
      text(cx,y+66,'INS '+num(t.length)+' bp',{'text-anchor':'middle',fill:'#a66c16','font-size':12});
     }else{
      const rev=t.direction==='-',head=Math.min(13,tw/5),d=rev?`M${left+tw},${y-20}H${left+head}L${left},${y}L${left+head},${y+20}H${left+tw}Z`:
       `M${left},${y-20}H${left+tw-head}L${left+tw},${y}L${left+tw-head},${y+20}H${left}Z`;
-     const el=shape(groupNode,'path',{d,fill:bg,stroke:ink,'stroke-width':1.3,'data-kind':'segment','data-label':t.label,'data-direction':t.direction});
-     text(cx,y+6,t.label+(t.direction==='-'?' −':' +'),{'text-anchor':'middle',fill:ink,'font-size':17,'font-weight':700});
+     const flank=role==='inverted'&&!rev;
+     const stroke=flank?'#386697':ink;
+     const el=shape(groupNode,'path',{d,fill:flank?'#e3ecfa':bg,stroke,'stroke-width':1.3,'data-kind':'segment','data-label':t.label,'data-direction':t.direction});
+     text(cx,y+6,t.label+(t.direction==='-'?' −':' +'),{'text-anchor':'middle',fill:stroke,'font-size':17,'font-weight':700});
      tip(el,`${t.label} ${t.direction} · ${t.chrom}:[${t.start},${t.end}) · ${t.length} bp`);
     }left+=tw+5;
    }
-   let title=g.title;if(role==='added')title='DUP · 新增拷贝 '+(g.direction==='-'?'←':'→');
-   if(role==='inverted')title='INV · 反向排列 ←';
-   text(x+w/2,y-46,title,{'text-anchor':'middle',fill:ink,'font-weight':650});
+   const title=role==='added'?'Added copy '+(g.direction==='-'?'←':'→'):g.title;
+   text(x+w/2,y-50,title,{'text-anchor':'middle',fill:ink,'font-weight':650});
    if(role==='reference'){
     const a=g.source; text(x+w/2,y+56,`${a[0]}:${num(a[1]+1)}–${num(a[2])}`,{'text-anchor':'middle',fill:'#6c8098','font-size':12});
    }else if(role==='added'){
     const n=g.tokens.filter(t=>t.kind==='missing');
-    text(x+w/2,y+94,n.length?'新增拷贝缺少 '+n.map(t=>t.label).join('、'):'来源片段的额外拷贝',{'text-anchor':'middle',fill:n.length?'#b74d55':ink,'font-size':12});
+    text(x+w/2,y+94,n.length?'Added copy lacks '+n.map(t=>t.label).join(', '):'Additional copy',{'text-anchor':'middle',fill:n.length?'#b74d55':ink,'font-size':12});
    }
   }
-  draw(rp,ry);placements.forEach(p=>draw(p,ay));
+  if(two){
+   // Each reference source has its own coordinate system.
+   model.ref.forEach((g,i)=>draw({...placements[i],g},ry));
+  }else draw(rp,ry);
+  placements.forEach(p=>draw(p,ay));
  }
- if(model.layout!=='source_target')text(110,407,'大 SV 结构示意 · 统一到参考正向 · 非比例，细小差异未展开；箭头为方向，× / Δ 为该次遍历缺失',{'font-size':11,fill:'#8291a1'});
- const tree=node('div',undefined,panel,'event-tree');node('strong','父事件：'+eventLabel(event),tree);
+ if(model.layout!=='source_target' && model.status==='supported')text(110,407,'Forward target order  ·  Arrows show orientation  ·  × marks a deletion  ·  Schematic, not to scale',{'font-size':12,fill:'#566e84'});
+ if(model.reason)node('p','Layout unavailable · '+model.reason.replaceAll('_',' ').toLowerCase(),panel,'notice');
+ const tree=node('div',undefined,panel,'event-tree');node('strong','Parent allele · '+eventLabel(event),tree);
  for(const a of model.annotations||[])node('p',a,tree,'muted');
- const list=node('ul',undefined,tree);for(const c of model.summaries||[])node('li',`${c.type} ${num(c.length)} bp：${c.text}`,list);
- for(const p of model.projections||[]){const box=node('div',undefined,tree,'projection');node('span','indels 投影',box);node('strong','INS '+num(p.length)+' bp',box);node('span','整个新增等位结构；与组件分别查看',box);}
- if(model.status!=='supported')node('p','ALT 排布未补推；原始组件和连接仍保留在证据详情中。',tree,'muted');
+ const list=node('ul',undefined,tree);for(const c of model.summaries||[])node('li',`${c.type} ${num(c.length)} bp · ${c.text}`,list);
+ for(const p of model.projections||[]){const box=node('div',undefined,tree,'projection');node('span','Indel projection',box);node('strong','INS '+num(p.length)+' bp',box);node('span','Total sequence gain at the target',box);}
+ if(model.status!=='supported')node('p',event.structures.length?'Only the supported intervals and connections are shown.':'Use --write-evidence during calling and supply the matching events JSONL for a structural model.',tree,'muted');
 }
-function structurePlot(parent,st,index){const e=st.event,c=st.context,box=node('div',undefined,parent,'card');node('h3',`结构证据 ${index+1} · ${e.haplotype} · ${e.query_name}`,box);
- node('p','CONTEXT_ID='+e.context_id+'；target_strand='+(c.target_strand||'?')+'；解析状态='+(e.info.RESOLUTION||c.resolution||'?'),box,'muted');
- const segs=[...(e.segments||[])].sort((a,b)=>a.query[0]-b.query[0]);if(segs.length){node('p','来源在原始 query 中的访问顺序。箭头表示来源对参考的链方向；宽度为示意。未补齐小编辑或未比对序列。',box,'muted');const s=canvas(box,115);const w=Math.min(400,820/segs.length);segs.forEach((v,i)=>{const x=35+i*w,y=40,rev=v.source[3]==='-',d=rev?`M${x+w-12},${y-15}H${x+18}L${x},${y}L${x+18},${y+15}H${x+w-12}Z`:`M${x},${y-15}H${x+w-30}L${x+w-12},${y}L${x+w-30},${y+15}H${x}Z`;shape(s,'path',{d,fill:'#398d9b'});shape(s,'text',{x,y:77},'#'+(i+1)+' '+v.source[0]+':'+v.source[1]+'–'+v.source[2]+' '+v.source[3]);shape(s,'text',{x,y:98},'q:'+v.query[0]+'–'+v.query[1]);});
- table(box,['访问','来源 [start,end)','原始链','相对目标方向','query [start,end)'],segs.map((v,i)=>[i+1,v.source.slice(0,3).join(':'),v.source[3],c.target_strand?(v.source[3]===c.target_strand?'同向':'反向'):'未知',v.query.join('–')]));}
- node('p','target='+JSON.stringify(e.target)+'；reference_span='+JSON.stringify(e.reference_span)+'；query_span='+JSON.stringify(e.query_span)+'。这些 JSON 坐标为 0-based。',box,'mono muted');
- const edges=e.junctions||[];node('h3','已有连接配对 · '+edges.length+' 条',box);if(edges.length){const s=canvas(box,30+edges.length*67);edges.forEach((j,i)=>{const y=33+i*67,port=p=>p.chrom+':'+p.position+p.side;shape(s,'line',{x1:250,y1:y,x2:670,y2:y,stroke:'#7659b4','stroke-width':3});shape(s,'circle',{cx:250,cy:y,r:5,fill:'#7659b4'});shape(s,'circle',{cx:670,cy:y,r:5,fill:'#7659b4'});shape(s,'text',{x:20,y:y+4},port(j.left));shape(s,'text',{x:690,y:y+4},port(j.right));shape(s,'text',{x:250,y:y+23},'query support: '+JSON.stringify(j.query_support)+' · '+j.junction_id);});}else node('p','该证据中未保存连接；不根据区间自动补连。',box,'muted');
+function structurePlot(parent,st,index,model){
+ const e=st.event,c={...st.context},box=node('div',undefined,parent,'card');
+ c.target_strand??=model?.target_strand;
+ node('h3',`Structural evidence ${index+1} · ${e.haplotype} · ${e.query_name}`,box);
+ node('p','CONTEXT_ID='+e.context_id+' · target_strand='+(c.target_strand||'?')+' · resolution='+(e.info.RESOLUTION||c.resolution||'?'),box,'muted');
+ const segs=[...(e.segments||[])].sort((a,b)=>a.query[0]-b.query[0]);if(segs.length){node('p','Segments are shown in contig order. Arrows indicate alignment strand relative to the reference. Small edits and unaligned bases are omitted.',box,'muted');const s=canvas(box,115);const w=Math.min(400,820/segs.length);segs.forEach((v,i)=>{const x=35+i*w,y=40,rev=v.source[3]==='-',d=rev?`M${x+w-12},${y-15}H${x+18}L${x},${y}L${x+18},${y+15}H${x+w-12}Z`:`M${x},${y-15}H${x+w-30}L${x+w-12},${y}L${x+w-30},${y+15}H${x}Z`;shape(s,'path',{d,fill:'#398d9b'});shape(s,'text',{x,y:77},'#'+(i+1)+' '+v.source[0]+':'+v.source[1]+'–'+v.source[2]+' '+v.source[3]);shape(s,'text',{x,y:98},'q:'+v.query[0]+'–'+v.query[1]);});
+ table(box,['Order','Source [start, end)','Strand','Relative to target','Contig [start, end)'],segs.map((v,i)=>[i+1,v.source.slice(0,3).join(':'),v.source[3],c.target_strand?(v.source[3]===c.target_strand?'Direct':'Inverted'):'Unknown',v.query.join('–')]));}
+ node('p','target='+JSON.stringify(e.target)+' · reference_span='+JSON.stringify(e.reference_span)+' · query_span='+JSON.stringify(e.query_span)+'. JSON intervals are zero-based and half-open.',box,'mono muted');
+ const edges=e.junctions||[];node('h3','Reported junctions · '+edges.length,box);if(edges.length){const s=canvas(box,30+edges.length*67);edges.forEach((j,i)=>{const y=33+i*67,port=p=>p.chrom+':'+p.position+p.side;shape(s,'line',{x1:250,y1:y,x2:670,y2:y,stroke:'#7659b4','stroke-width':3});shape(s,'circle',{cx:250,cy:y,r:5,fill:'#7659b4'});shape(s,'circle',{cx:670,cy:y,r:5,fill:'#7659b4'});shape(s,'text',{x:20,y:y+4},port(j.left));shape(s,'text',{x:690,y:y+4},port(j.right));shape(s,'text',{x:250,y:y+23},'query support: '+JSON.stringify(j.query_support)+' · '+j.junction_id);});}else node('p','No junctions were recorded for this model.',box,'muted');
  if(c.issues?.length)node('p','context issues: '+c.issues.join(', '),box,'notice');}
-function renderDetail(){const root=$('detail');root.replaceChildren();const e=all.find(x=>x.id===current);if(!e){node('p','没有匹配的 CPX 事件。',root,'card');return;}
- const main=e.main,card=node('section',undefined,root,'card');node('h2',e.id,card,'mono event-id');node('div',eventLabel(e),card,'event-title');[main.chrom+':'+main.pos+'–'+main.end,main.info.CPX_TYPE||'',classNames[e.csv_class]||'', 'FILTER='+main.filter].filter(Boolean).forEach(x=>node('span',x,card,'badge'));
- node('p','父事件原始分型：'+formats(main.samples),card,'mono muted');
- if(e.warnings.length)node('p','导出提示：'+e.warnings.join(', '),card,'notice');
+function renderDetail(){const root=$('detail');root.replaceChildren();const e=all.find(x=>x.id===current);if(!e){node('p','No matching events.',root,'card');return;}
+ const main=e.main,card=node('section',undefined,root,'card');node('h2',e.id,card,'mono event-id');node('div',eventLabel(e),card,'event-title');[main.chrom+':'+main.pos+'–'+main.end,classNames[e.csv_class]||'', 'FILTER='+main.filter].filter(Boolean).forEach(x=>node('span',x,card,'badge'));
+ node('p','Parent genotype · '+formats(main.samples),card,'mono muted');
+ const lengths=[['INV_SPAN','Inverted span'],['DUP_TEMPLATE_LEN','Duplication template'],['TARGET_INS_LEN','Incoming tract'],['TARGET_DEL_LEN','Target loss'],['EDIT_INS_LEN','Inserted sequence'],['EDIT_DEL_LEN','Deleted sequence'],['SVLEN','Net length change']].filter(([key])=>main.info[key]!=null && Number.isFinite(Number(main.info[key])));
+ if(main.type==='CPX' && lengths.length)node('p',lengths.map(([key,label])=>label+' '+Number(main.info[key]).toLocaleString('en-US')+' bp').join('   ·   '),card,'muted');
+ if(e.warnings.length)node('p','Export notes · '+e.warnings.map(w=>w.replaceAll('_',' ').toLowerCase()).join(', '),card,'notice');
  const models=data.diagrams[e.id]||[];if(models.length)models.forEach((m,i)=>alleleDiagram(card,e,m,i));else alleleDiagram(card,e,{status:'partial',summaries:[],projections:[]},0);
- const evidence=node('details',undefined,root,'card evidence');node('summary','展开组件、参考坐标与连接证据',evidence);
+ const evidence=node('details',undefined,root,'card evidence');node('summary','Components, reference intervals and junctions',evidence);
  const info=main.info;
  if(info.SOURCE_CHR && info.SOURCE_START!=null && info.SOURCE_END!=null){
-  node('h3','候选来源与目标',evidence);
+  node('h3','Source and target',evidence);
   const target=e.bkps.find(entry=>entry.startsWith('TARGET:0-'));
-  table(evidence,['来源 [start,end)','相对方向','原位拷贝状态','目标切点'],
+  table(evidence,['Source [start, end)','Relative orientation','Source state','Target cut'],
    [[info.SOURCE_CHR+':['+info.SOURCE_START+','+info.SOURCE_END+')',info.SOURCE_ORIENT||'—',
      info.SOURCE_STATE||'—',target ? target.slice('TARGET:0-'.length) : '—']]);
  }
  if(info.CPX_INTERVALS){
-  node('h3','框架与编辑区间',evidence);
+  node('h3','Structural intervals and edits',evidence);
   intervalPlot(evidence,info.CPX_INTERVALS.split(','));
  }
- node('h3','组件归属 · '+e.components.length+' 行',evidence);table(evidence,['组件 ID','类型','VCF POS–END','长度','编辑位置','来源片段编号','原始分型'],e.components.map(c=>[c.id,c.type,c.chrom+':'+c.pos+'–'+c.end,c.info.SVLEN||'.',(contextNames[c.info.EDIT_CONTEXT]||c.info.EDIT_CONTEXT||'?')+(c.shared_parents.length?'（共享组件）':''),c.info.SOURCE_SEGMENT_INDEX||'—',formats(c.samples)]));
- node('p','CPX_TYPE 概括外层结构，CPX_COMPONENTS 列出完整组件类型（包括内部编辑和重复类型）。CPX_INTERVALS 保留带类型的参考／来源区间，不与类型清单逐项配对；插入位置、序列和归属见组件。来源片段编号按目标参考正向排列。新增拷贝内 DEL 不代表原位来源缺失。',evidence,'muted');
- node('p','CPX_COMPONENTS: '+(main.info.CPX_COMPONENTS||'未提供'),evidence,'mono');
- if(e.structures.length)e.structures.forEach((s,i)=>structurePlot(evidence,s,i));else node('p','没有关联到 events.jsonl 结构证据，仅展示 VCF 区间与组件。',evidence,'notice');
- const end=node('details',undefined,root,'card evidence');node('summary','展开 VERIX 断点与汇总原始字段',end);node('p','每个复合事件一行，保留原始 SVTYPE；single 模式读取 BKPS。断点为 0-based interbase；不包含连接配对、方向或完整 ALT 序列等价判定。',end,'muted');node('pre','BKPS='+e.bkps.join(','),end);
- const d=node('details',undefined,end);node('summary','查看汇总原始字段与输入来源',d);node('pre',JSON.stringify({inputs:data.inputs,event:e},null,2),d);}
+ node('h3','Linked components · '+e.components.length,evidence);table(evidence,['Component ID','Type','VCF POS–END','SVLEN','Edit context','Source segment','Genotype'],e.components.map(c=>[c.id,c.type,c.chrom+':'+c.pos+'–'+c.end,c.info.SVLEN||'.',(contextNames[c.info.EDIT_CONTEXT]||c.info.EDIT_CONTEXT||'?')+(c.shared_parents.length?' (shared)':''),c.info.SOURCE_SEGMENT_INDEX||'—',formats(c.samples)]));
+ if(main.type==='CPX')node('p','CPX_TYPE describes the overall structure. CPX_COMPONENTS lists component types. CPX_INTERVALS lists reference and source intervals, which may differ in number. Source indices follow forward target order. A deletion in a new copy can leave the source intact.',evidence,'muted');
+ if(main.info.CPX_COMPONENTS)node('p','CPX_COMPONENTS: '+main.info.CPX_COMPONENTS,evidence,'mono');
+ if(e.structures.length)e.structures.forEach((s,i)=>structurePlot(evidence,s,i,models[i]));else if(main.type==='CPX')node('p','No matching event model. The VCF provides the intervals and component records shown here.',evidence,'notice');
+ const end=node('details',undefined,root,'card evidence');node('summary','VERIX breakpoints and original fields',end);node('p','BKPS gives zero-based cut positions between bases. Use the rearrangement VCF for physical connections and orientations.',end,'muted');node('pre','BKPS='+e.bkps.join(','),end);
+ const d=node('details',undefined,end);node('summary','Original fields and input files',d);node('pre',JSON.stringify({inputs:data.inputs,event:e},null,2),d);}
 $('search').addEventListener('input',renderList);renderList();renderDetail();
 </script></html>'''
 

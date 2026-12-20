@@ -13,7 +13,7 @@ These files contain five AsmSV 1.3.0 alleles and one partially resolved region f
 | `data/calls.vcf.regions.bed` | Reference projections of that region / 区域的参考投影 |
 | `data/provenance.json` | Original source/row hashes, exact IDs, selection and subset hashes / 来源与原始行哈希、ID、摘录规则 |
 | `inspect_csv.py` | Read-only event/region inspection / 只读查询脚本 |
-| `figures/` | REF/ALT cartoons for E1–E3, not to scale / 非按比例结构示意 |
+| `figures/` | REF/ALT schematics for E1–E3 and [three simulated examples](../../docs/VISUALIZATION.md#simulated-examples) / E1–E3 及三个模拟示例的结构示意图 |
 
 ## Run the examples
 

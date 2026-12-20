@@ -1,193 +1,49 @@
-<?xml version="1.0" encoding="utf-8" standalone="no"?>
-<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
-  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="864pt" height="374.4pt" viewBox="0 0 864 374.4" xmlns="http://www.w3.org/2000/svg" version="1.1">
- <metadata>
-  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-   <cc:Work>
-    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
-    <dc:date>2026-11-02T12:24:00.633457</dc:date>
-    <dc:format>image/svg+xml</dc:format>
-    <dc:creator>
-     <cc:Agent>
-      <dc:title>Matplotlib v3.10.8, https://matplotlib.org/</dc:title>
-     </cc:Agent>
-    </dc:creator>
-   </cc:Work>
-  </rdf:RDF>
- </metadata>
- <defs>
-  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
- </defs>
- <g id="figure_1">
-  <g id="patch_1">
-   <path d="M 0 374.4
-L 864 374.4
-L 864 0
-L 0 0
-z
-" style="fill: #ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 415" class="alleleplot" role="img" aria-label="A 655 bp insertion at a duplication junction" font-family="Arial, sans-serif" font-size="13" data-status="supported" fill="#233e58" style="background:white" width="1160" height="415">
+  <rect width="100%" height="100%" fill="#fff"/>
+  <text x="14" y="106" font-size="19" font-weight="750" fill="#294d7b">REF</text>
+  <text x="14" y="126" font-size="12" fill="#7d8c9b">Reference</text>
+  <text x="14" y="282" font-size="19" font-weight="750" fill="#24745e">ALT</text>
+  <text x="14" y="302" font-size="12" fill="#7d8c9b">Alternate</text>
+  <line x1="118" y1="108" x2="1105" y2="108" stroke="#d3dce5" stroke-width="2.5"/>
+  <rect x="105" y="89" width="52" height="38" rx="6" fill="#edf1f5"/>
+  <text x="131" y="113" text-anchor="middle" font-weight="700" fill="#64758a">L</text>
+  <rect x="1083" y="89" width="52" height="38" rx="6" fill="#edf1f5"/>
+  <text x="1109" y="113" text-anchor="middle" font-weight="700" fill="#64758a">R</text>
+  <line x1="118" y1="284" x2="1105" y2="284" stroke="#d3dce5" stroke-width="2.5"/>
+  <rect x="105" y="265" width="52" height="38" rx="6" fill="#edf1f5"/>
+  <text x="131" y="289" text-anchor="middle" font-weight="700" fill="#64758a">L</text>
+  <rect x="1083" y="265" width="52" height="38" rx="6" fill="#edf1f5"/>
+  <text x="1109" y="289" text-anchor="middle" font-weight="700" fill="#64758a">R</text>
+  <path d="M320.4387755102041,173 C320.4387755102041,190 925.5612244897959,185 925.5612244897959,219" fill="none" stroke="#b5c8df" stroke-width="1.8" stroke-dasharray="5 5"/>
+  <g data-role="reference">
+    <rect x="171" y="78" width="298.87755102040813" height="60" rx="9" fill="#e3ecfa" opacity="0.38"/>
+    <path d="M178,88H449.87755102040813L462.87755102040813,108L449.87755102040813,128H178Z" fill="#e3ecfa" stroke="#386697" stroke-width="1.3" data-kind="segment" data-label="S" data-direction="+">
+      <title>S + · chr1:[151342564,151342617) · 53 bp</title>
+    </path>
   </g>
-  <g id="axes_1">
-   <g id="patch_2">
-    <path d="M 161.136 104.832
-L 267.84 104.832
-L 284.256 88.92
-L 267.84 73.008
-L 161.136 73.008
-z
-" clip-path="url(#p304af3ea76)" style="fill: #687484"/>
-   </g>
-   <g id="patch_3">
-    <path d="M 317.088 104.832
-L 522.288 104.832
-L 538.704 88.92
-L 522.288 73.008
-L 317.088 73.008
-z
-" clip-path="url(#p304af3ea76)" style="fill: #336ca3"/>
-   </g>
-   <g id="patch_4">
-    <path d="M 571.536 104.832
-L 678.24 104.832
-L 694.656 88.92
-L 678.24 73.008
-L 571.536 73.008
-z
-" clip-path="url(#p304af3ea76)" style="fill: #687484"/>
-   </g>
-   <g id="patch_5">
-    <path d="M 161.136 203.4864
-L 226.8 203.4864
-L 243.216 187.5744
-L 226.8 171.6624
-L 161.136 171.6624
-z
-" clip-path="url(#p304af3ea76)" style="fill: #687484"/>
-   </g>
-   <g id="patch_6">
-    <path d="M 267.84 203.4864
-L 382.752 203.4864
-L 399.168 187.5744
-L 382.752 171.6624
-L 267.84 171.6624
-z
-" clip-path="url(#p304af3ea76)" style="fill: #336ca3"/>
-   </g>
-   <g id="patch_7">
-    <path d="M 423.792 203.4864
-L 571.536 203.4864
-L 587.952 187.5744
-L 571.536 171.6624
-L 423.792 171.6624
-z
-" clip-path="url(#p304af3ea76)" style="fill: #b86619"/>
-   </g>
-   <g id="patch_8">
-    <path d="M 612.576 203.4864
-L 727.488 203.4864
-L 743.904 187.5744
-L 727.488 171.6624
-L 612.576 171.6624
-z
-" clip-path="url(#p304af3ea76)" style="fill: #187a73"/>
-   </g>
-   <g id="patch_9">
-    <path d="M 768.528 203.4864
-L 819.74592 203.4864
-L 834.192 187.5744
-L 819.74592 171.6624
-L 768.528 171.6624
-z
-" clip-path="url(#p304af3ea76)" style="fill: #687484"/>
-   </g>
-   <g id="line2d_1">
-    <path d="M 284.256 88.92
-L 317.088 88.92
-" clip-path="url(#p304af3ea76)" style="fill: none; stroke: #253249; stroke-width: 1.3; stroke-linecap: square"/>
-   </g>
-   <g id="line2d_2">
-    <path d="M 538.704 88.92
-L 571.536 88.92
-" clip-path="url(#p304af3ea76)" style="fill: none; stroke: #253249; stroke-width: 1.3; stroke-linecap: square"/>
-   </g>
-   <g id="line2d_3">
-    <path d="M 243.216 187.5744
-L 267.84 187.5744
-" clip-path="url(#p304af3ea76)" style="fill: none; stroke: #253249; stroke-width: 1.3; stroke-linecap: square"/>
-   </g>
-   <g id="line2d_4">
-    <path d="M 399.168 187.5744
-L 423.792 187.5744
-" clip-path="url(#p304af3ea76)" style="fill: none; stroke: #253249; stroke-width: 1.3; stroke-linecap: square"/>
-   </g>
-   <g id="line2d_5">
-    <path d="M 587.952 187.5744
-L 612.576 187.5744
-" clip-path="url(#p304af3ea76)" style="fill: none; stroke: #253249; stroke-width: 1.3; stroke-linecap: square"/>
-   </g>
-   <g id="line2d_6">
-    <path d="M 743.904 187.5744
-L 768.528 187.5744
-" clip-path="url(#p304af3ea76)" style="fill: none; stroke: #253249; stroke-width: 1.3; stroke-linecap: square"/>
-   </g>
-   <g id="line2d_7">
-    <path d="M 423.792 219.3984
-L 423.792 225.7632
-L 743.904 225.7632
-L 743.904 219.3984
-" clip-path="url(#p304af3ea76)" style="fill: none; stroke: #253249; stroke-width: 1.1; stroke-linecap: square"/>
-   </g>
-   <g id="text_1">
-    <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #253249" x="38.016" y="82.408112" transform="rotate(-0 38.016 82.408112)">Reference</text>
-   </g>
-   <g id="text_2">
-    <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="222.696" y="91.955312" transform="rotate(-0 222.696 91.955312)">L</text>
-   </g>
-   <g id="text_3">
-    <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="427.896" y="91.955312" transform="rotate(-0 427.896 91.955312)">S  53 bp</text>
-   </g>
-   <g id="text_4">
-    <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="633.096" y="91.955312" transform="rotate(-0 633.096 91.955312)">R</text>
-   </g>
-   <g id="text_5">
-    <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #253249" x="38.016" y="181.062512" transform="rotate(-0 38.016 181.062512)">Haplotype</text>
-   </g>
-   <g id="text_6">
-    <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="202.176" y="190.609713" transform="rotate(-0 202.176 190.609713)">L</text>
-   </g>
-   <g id="text_7">
-    <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="333.504" y="190.609713" transform="rotate(-0 333.504 190.609713)">S retained</text>
-   </g>
-   <g id="text_8">
-    <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="505.872" y="190.609713" transform="rotate(-0 505.872 190.609713)">X  655 bp</text>
-   </g>
-   <g id="text_9">
-    <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="678.24" y="190.609713" transform="rotate(-0 678.24 190.609713)">S added</text>
-   </g>
-   <g id="text_10">
-    <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #ffffff" x="801.36" y="190.609713" transform="rotate(-0 801.36 190.609713)">R</text>
-   </g>
-   <g id="text_11">
-    <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #253249" x="583.848" y="246.851081" transform="rotate(-0 583.848 246.851081)">One added allele: 655 + 53 = 708 bp</text>
-   </g>
-   <g id="text_12">
-    <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #253249" x="38.016" y="292.446513" transform="rotate(-0 38.016 292.446513)">Main: CPX (DUP,INS)      Component: INS 655      Indels projection: INS 708</text>
-   </g>
-   <g id="text_13">
-    <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #253249" x="38.016" y="330.359375" transform="rotate(-0 38.016 330.359375)">Source: chr1:[151342564,151342617)     Target port: chr1:151342617 (0-based interbase)</text>
-   </g>
-   <g id="text_14">
-    <text style="font-size: 9px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #253249" x="38.016" y="355.542638" transform="rotate(-0 38.016 355.542638)">Schematic normalized to reference orientation; widths are not proportional to base-pair lengths.</text>
-   </g>
+  <text x="320.4387755102041" y="114" text-anchor="middle" fill="#386697" font-size="17" font-weight="700">S +</text>
+  <text x="320.4387755102041" y="58" text-anchor="middle" fill="#386697" font-weight="650">Reference source</text>
+  <text x="320.4387755102041" y="164" text-anchor="middle" fill="#6c8098" font-size="12">chr1:151,342,565–151,342,617</text>
+  <g data-role="retained">
+    <rect x="171" y="254" width="298.87755102040813" height="60" rx="9" fill="#e3ecfa" opacity="0.38"/>
+    <path d="M178,264H449.87755102040813L462.87755102040813,284L449.87755102040813,304H178Z" fill="#e3ecfa" stroke="#386697" stroke-width="1.3" data-kind="segment" data-label="S" data-direction="+">
+      <title>S + · chr1:[151342564,151342617) · 53 bp</title>
+    </path>
   </g>
-  <g id="text_15">
-   <text style="font-weight: 700; font-size: 15px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #253249" x="30.24" y="18.885656" transform="rotate(-0 30.24 18.885656)">E1: a duplicated segment plus junction insertion</text>
+  <text x="320.4387755102041" y="290" text-anchor="middle" fill="#386697" font-size="17" font-weight="700">S +</text>
+  <text x="320.4387755102041" y="234" text-anchor="middle" fill="#386697" font-weight="650">Retained copy</text>
+  <rect x="484.87755102040813" y="262" width="276.2448979591837" height="44" rx="8" fill="#fff0cf" stroke="#d69b3c" stroke-width="1.5" data-role="junction"/>
+  <text x="623" y="290" text-anchor="middle" font-size="20" font-weight="750" fill="#9c661a">X</text>
+  <text x="623" y="240" text-anchor="middle" font-weight="650" fill="#aa6b0c">INS 655 bp</text>
+  <text x="623" y="340" text-anchor="middle" fill="#aa6b0c" font-size="12">Junction insertion</text>
+  <g data-role="added">
+    <rect x="776.1224489795918" y="254" width="298.87755102040813" height="60" rx="9" fill="#e0f3e9" opacity="0.38"/>
+    <path d="M783.1224489795918,264H1055L1068,284L1055,304H783.1224489795918Z" fill="#e0f3e9" stroke="#287b58" stroke-width="1.3" data-kind="segment" data-label="S" data-direction="+">
+      <title>S + · chr1:[151342564,151342617) · 53 bp</title>
+    </path>
   </g>
- </g>
- <defs>
-  <clipPath id="p304af3ea76">
-   <rect x="21.6" y="41.184" width="820.8" height="318.24"/>
-  </clipPath>
- </defs>
+  <text x="925.5612244897959" y="290" text-anchor="middle" fill="#287b58" font-size="17" font-weight="700">S +</text>
+  <text x="925.5612244897959" y="234" text-anchor="middle" fill="#287b58" font-weight="650">Added copy →</text>
+  <text x="925.5612244897959" y="378" text-anchor="middle" fill="#287b58" font-size="12">Additional copy</text>
+  <text x="110" y="407" font-size="12" fill="#566e84">Forward target order  ·  Arrows show orientation  ·  × marks a deletion  ·  Schematic, not to scale</text>
 </svg>

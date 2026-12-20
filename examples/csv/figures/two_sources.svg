@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 415" class="alleleplot" role="img" aria-label="Two incoming segments with a deletion in the first and reversed orientation of the second" font-family="Arial, sans-serif" font-size="13" data-status="supported" fill="#233e58" style="background:white" width="1160" height="415">
+  <rect width="100%" height="100%" fill="#fff"/>
+  <text x="14" y="106" font-size="19" font-weight="750" fill="#294d7b">REF</text>
+  <text x="14" y="126" font-size="12" fill="#7d8c9b">Reference</text>
+  <text x="14" y="282" font-size="19" font-weight="750" fill="#24745e">ALT</text>
+  <text x="14" y="302" font-size="12" fill="#7d8c9b">Alternate</text>
+  <line x1="118" y1="284" x2="1105" y2="284" stroke="#d3dce5" stroke-width="2.5"/>
+  <rect x="105" y="265" width="52" height="38" rx="6" fill="#edf1f5"/>
+  <text x="131" y="289" text-anchor="middle" font-weight="700" fill="#64758a">L</text>
+  <rect x="1083" y="265" width="52" height="38" rx="6" fill="#edf1f5"/>
+  <text x="1109" y="289" text-anchor="middle" font-weight="700" fill="#64758a">R</text>
+  <text x="610" y="202" text-anchor="middle" fill="#365266" font-weight="650">Target site  ·  target cut 16,000   ·   Incoming tract  7,040 bp   ·   Target loss  0 bp</text>
+  <g data-role="reference">
+    <rect x="171" y="78" width="577.2765957446809" height="60" rx="9" fill="#e3ecfa" opacity="0.38"/>
+    <path d="M178,88H349.42553191489367L362.42553191489367,108L349.42553191489367,128H178Z" fill="#e3ecfa" stroke="#386697" stroke-width="1.3" data-kind="segment" data-label="S1A" data-direction="+">
+      <title>S1A + · target:[4000,6341) · 2341 bp</title>
+    </path>
+    <path d="M367.42553191489367,88H538.8510638297873L551.8510638297873,108L538.8510638297873,128H367.42553191489367Z" fill="#e3ecfa" stroke="#386697" stroke-width="1.3" data-kind="segment" data-label="S1D" data-direction="+">
+      <title>S1D + · target:[6341,6401) · 60 bp</title>
+    </path>
+    <path d="M556.8510638297873,88H728.276595744681L741.276595744681,108L728.276595744681,128H556.8510638297873Z" fill="#e3ecfa" stroke="#386697" stroke-width="1.3" data-kind="segment" data-label="S1B" data-direction="+">
+      <title>S1B + · target:[6401,8600) · 2199 bp</title>
+    </path>
+  </g>
+  <text x="270.21276595744683" y="114" text-anchor="middle" fill="#386697" font-size="17" font-weight="700">S1A +</text>
+  <text x="459.6382978723405" y="114" text-anchor="middle" fill="#386697" font-size="17" font-weight="700">S1D +</text>
+  <text x="649.0638297872341" y="114" text-anchor="middle" fill="#386697" font-size="17" font-weight="700">S1B +</text>
+  <text x="459.63829787234044" y="58" text-anchor="middle" fill="#386697" font-weight="650">Source 1</text>
+  <text x="459.63829787234044" y="164" text-anchor="middle" fill="#6c8098" font-size="12">target:4,001–8,600</text>
+  <g data-role="reference">
+    <rect x="756.2765957446809" y="78" width="318.72340425531917" height="60" rx="9" fill="#e3ecfa" opacity="0.38"/>
+    <path d="M763.2765957446809,88H1055L1068,108L1055,128H763.2765957446809Z" fill="#e3ecfa" stroke="#386697" stroke-width="1.3" data-kind="segment" data-label="S2" data-direction="+">
+      <title>S2 + · foreign:[5000,7500) · 2500 bp</title>
+    </path>
+  </g>
+  <text x="915.6382978723404" y="114" text-anchor="middle" fill="#386697" font-size="17" font-weight="700">S2 +</text>
+  <text x="915.6382978723404" y="58" text-anchor="middle" fill="#386697" font-weight="650">Source 2</text>
+  <text x="915.6382978723404" y="164" text-anchor="middle" fill="#6c8098" font-size="12">foreign:5,001–7,500</text>
+  <g data-role="incoming">
+    <rect x="171" y="254" width="577.2765957446809" height="60" rx="9" fill="#e0f3e9" opacity="0.38"/>
+    <path d="M178,264H362.5987841945289L375.5987841945289,284L362.5987841945289,304H178Z" fill="#e0f3e9" stroke="#287b58" stroke-width="1.3" data-kind="segment" data-label="S1A" data-direction="+">
+      <title>S1A + · target:[4000,6341) · 2341 bp</title>
+    </path>
+    <rect x="380.5987841945289" y="261" width="158.0790273556231" height="46" fill="transparent" data-kind="missing" data-label="S1D">
+      <title>DEL 60 bp · Missing S1D</title>
+    </rect>
+    <path d="M543.677811550152,264H728.2765957446809L741.2765957446809,284L728.2765957446809,304H543.677811550152Z" fill="#e0f3e9" stroke="#287b58" stroke-width="1.3" data-kind="segment" data-label="S1B" data-direction="+">
+      <title>S1B + · target:[6401,8600) · 2199 bp</title>
+    </path>
+  </g>
+  <text x="276.79939209726444" y="290" text-anchor="middle" fill="#287b58" font-size="17" font-weight="700">S1A +</text>
+  <line x1="454.63829787234044" y1="269" x2="464.63829787234044" y2="299" stroke="#cb5c61" stroke-width="2.5"/>
+  <line x1="464.63829787234044" y1="269" x2="454.63829787234044" y2="299" stroke="#cb5c61" stroke-width="2.5"/>
+  <text x="459.63829787234044" y="253" text-anchor="middle" fill="#b74d55" font-size="12">ΔS1D</text>
+  <line x1="459.63829787234044" y1="304" x2="459.63829787234044" y2="330" stroke="#c96b70" stroke-width="1.2"/>
+  <text x="459.63829787234044" y="350" text-anchor="middle" fill="#b74d55" font-size="12">DEL 60 bp</text>
+  <text x="642.4772036474164" y="290" text-anchor="middle" fill="#287b58" font-size="17" font-weight="700">S1B +</text>
+  <text x="459.63829787234044" y="234" text-anchor="middle" fill="#287b58" font-weight="650">Segment 1</text>
+  <g data-role="incoming">
+    <rect x="756.2765957446809" y="254" width="318.72340425531917" height="60" rx="9" fill="#e0f3e9" opacity="0.38"/>
+    <path d="M1068,264H776.2765957446809L763.2765957446809,284L776.2765957446809,304H1068Z" fill="#e0f3e9" stroke="#287b58" stroke-width="1.3" data-kind="segment" data-label="S2" data-direction="-">
+      <title>S2 - · foreign:[5000,7500) · 2500 bp</title>
+    </path>
+  </g>
+  <text x="915.6382978723404" y="290" text-anchor="middle" fill="#287b58" font-size="17" font-weight="700">S2 −</text>
+  <text x="915.6382978723404" y="234" text-anchor="middle" fill="#287b58" font-weight="650">Segment 2</text>
+  <text x="110" y="407" font-size="12" fill="#566e84">Forward target order  ·  Arrows show orientation  ·  × marks a deletion  ·  Schematic, not to scale</text>
+</svg>
